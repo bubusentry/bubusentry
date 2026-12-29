@@ -1,0 +1,56 @@
+export default {
+	bubu: {
+		components: {
+			evidence: {
+				sourceToolDegraded: 'Tool Degraded / Timeout',
+				sourceCitationGuard: 'Citation Guard Blocked',
+				sourceContextGap: 'Missing Context',
+				sourceToVerify: 'To Verify',
+				factsTitle: '1. Verified Evidence (Server-Checked)',
+				verifiedCount: 'Verified {verified}/{total}',
+				blockedInvalidRefs: 'Blocked invalid refs {count}',
+				openVerifiedRefTitle: 'Open verified object',
+				refNotFoundTitle: 'Reference not found',
+				factsEmpty: 'No separate verified fact items listed. Review the full report below.',
+				inferencesTitle: '2. Root-Cause Inferences & Recommendations',
+				readOnlyBadge: 'Read-only · Human Review Required',
+				inferencesEmpty: 'See the full diagnosis report below.',
+				gapsTitle: '3. Missing Info & Unverified Gaps',
+				degradedToolsBadge: 'Degraded Tools',
+				gapsEmpty: 'No explicit unverified gaps.',
+				tabInferences: 'Root Cause & Actions',
+				tabFacts: 'Verified Facts',
+				tabGaps: 'Gaps & To Verify',
+				tabAll: 'All Columns',
+			},
+			focusDrawer: {
+				prevTooltip: 'Previous (↑)',
+				nextTooltip: 'Next (↓)',
+				closeTooltip: 'Close drawer (Esc)',
+				kbdHint: '↑↓ Switch · Esc Close',
+			},
+			kv: {
+				defaultKeyPlaceholder: 'Key (e.g. team / owner / env)',
+				defaultValuePlaceholder: 'Value (e.g. sre / prod)',
+				defaultAddLabel: '+ Add Key-Value',
+				mustBeJsonObject: "Must be a JSON object (e.g. {'{'}\"key\": \"value\"{'}'})",
+				invalidJson: 'Invalid JSON: {error}',
+				toolbarHint: 'Two-way sync between visual form and raw JSON',
+				modeVisual: 'Visual',
+				modeJson: 'JSON',
+				duplicateWarning: 'Duplicate keys ({keys}): later values overwrite earlier ones. Use commas or distinct keys for multiple values.',
+			},
+			pluginCard: {
+				defaultAction: '+ Configure',
+			},
+			catalogSection: {
+				availableCount: '{count} available',
+				expandBtn: 'Expand catalog',
+				collapseBtn: 'Collapse catalog',
+			},
+			tableSearch: {
+				defaultPlaceholder: 'Search name / description',
+			},
+		},
+	},
+};

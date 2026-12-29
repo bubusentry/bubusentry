@@ -1,0 +1,56 @@
+export default {
+	bubu: {
+		components: {
+			evidence: {
+				sourceToolDegraded: '工具不可用/超时',
+				sourceCitationGuard: '引用核验拦截',
+				sourceContextGap: '上下文缺失',
+				sourceToVerify: '待核查',
+				factsTitle: '① 事实证据（服务端引用核验）',
+				verifiedCount: '已核验 {verified}/{total}',
+				blockedInvalidRefs: '拦截无效引用 {count}',
+				openVerifiedRefTitle: '点击跳转内部真实对象',
+				refNotFoundTitle: '引用对象不存在',
+				factsEmpty: '模型未单独列出可核验事实条目，请结合下方正文与脱敏上下文审阅。',
+				inferencesTitle: '② 根因推断与处置建议',
+				readOnlyBadge: '只读建议 · 需人工确认',
+				inferencesEmpty: '详见下方完整研判正文。',
+				gapsTitle: '③ 缺失信息与未验证项',
+				degradedToolsBadge: '含降级工具',
+				gapsEmpty: '暂无显式标注的未验证项。',
+				tabInferences: '根因推断与建议',
+				tabFacts: '已核验事实',
+				tabGaps: '缺失与待核查',
+				tabAll: '三栏总览',
+			},
+			focusDrawer: {
+				prevTooltip: '上一条 (↑)',
+				nextTooltip: '下一条 (↓)',
+				closeTooltip: '关闭抽屉 (Esc)',
+				kbdHint: '↑↓ 切单 · Esc 关闭',
+			},
+			kv: {
+				defaultKeyPlaceholder: '键名（如 team / owner / env）',
+				defaultValuePlaceholder: '值（如 sre / prod）',
+				defaultAddLabel: '+ 添加键值项',
+				mustBeJsonObject: "必须是 JSON 对象格式（如 {'{'}\"key\": \"value\"{'}'}）",
+				invalidJson: 'JSON 语法错误：{error}',
+				toolbarHint: '支持可视化键值对编辑与 JSON 源码双向同步',
+				modeVisual: '可视化表单',
+				modeJson: 'JSON 源码',
+				duplicateWarning: '检测到重复键名（{keys}）：保存时后项会覆盖前项，如需多值请使用逗号分隔或改用不同键名。',
+			},
+			pluginCard: {
+				defaultAction: '+ 配置接入',
+			},
+			catalogSection: {
+				availableCount: '{count} 个可用',
+				expandBtn: '展开目录',
+				collapseBtn: '收起目录',
+			},
+			tableSearch: {
+				defaultPlaceholder: '搜索名称 / 说明',
+			},
+		},
+	},
+};

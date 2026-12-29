@@ -1,0 +1,47 @@
+/* 深色模式补充样式（核心深色变量由 bubusentry-modern.scss 统一定义）
+------------------------------- */
+html.dark,
+[data-theme='dark'] {
+	.el-divider__text {
+		background-color: var(--ah-surface) !important;
+		color: var(--ah-ink-secondary) !important;
+	}
+
+	.el-alert,
+	.notice-bar {
+		border: 1px solid var(--ah-border-strong) !important;
+		background-color: var(--ah-surface-subtle) !important;
+	}
+
+	.el-input-group__append,
+	.el-input-group__prepend,
+	.el-input-number__decrease,
+	.el-input-number__increase {
+		background: var(--ah-surface-subtle) !important;
+		color: var(--ah-ink-secondary) !important;
+		border-color: var(--ah-border-strong) !important;
+	}
+
+	.el-loading-mask {
+		background-color: rgba(11, 17, 32, 0.72) !important;
+	}
+
+	.layout-columns-aside {
+		border-right: 1px solid var(--ah-border);
+	}
+
+	.editor-container {
+		.w-e-toolbar {
+			background: var(--ah-surface) !important;
+			border: 1px solid var(--ah-border) !important;
+		}
+		.w-e-text-container {
+			border: 1px solid var(--ah-border) !important;
+			border-top: none !important;
+			.w-e-text {
+				background: var(--ah-surface) !important;
+				color: var(--ah-ink) !important;
+			}
+		}
+	}
+}

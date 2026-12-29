@@ -1,0 +1,51 @@
+# Core Django & DRF
+Django==4.2.16
+djangorestframework==3.15.2
+djangorestframework-simplejwt==5.4.0
+django-filter==24.3
+django-cors-headers==4.4.0
+django-environ==0.11.2
+drf-spectacular==0.27.2
+
+# Database drivers (PostgreSQL 15+ & MySQL 8.0)
+psycopg2-binary==2.9.9
+PyMySQL==1.1.1
+
+# Cache, Queue & Async Task Engine
+redis==5.1.1
+kombu==5.4.2
+celery==5.4.0
+channels==4.1.0
+channels-redis==4.2.0
+
+# BubuSentry Ingestion, Mapping & Security
+jmespath==1.0.1
+croniter==3.0.3
+Jinja2==3.1.4
+cryptography==43.0.1
+requests==2.32.4
+websockets==13.1
+
+# bubusentry control-plane compatibility
+django-comment-migrate==0.1.7
+django-ranged-response==0.2.0
+django-restql==0.15.4
+django-simple-captcha==0.6.0
+django-timezone-field==7.0
+drf-yasg==1.21.10
+pypinyin==0.51.0
+ua-parser==0.18.0
+user-agents==2.2.0
+openpyxl==3.1.5
+Pillow==10.4.0
+whitenoise==6.7.0
+tzlocal==5.2
+six==1.16.0
+
+# ASGI / WSGI Server
+uvicorn==0.30.6
+gunicorn==23.0.0
+
+# Testing
+pytest==8.3.3
+pytest-django==4.9.0

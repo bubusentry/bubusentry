@@ -1,0 +1,11 @@
+/* BubuSentry Brand Design Tokens */
+:root {
+  --bubu-sentry-navy: #1B2A4A;
+  --bubu-alert-orange: #FF6B35;
+  --bubu-signal-cyan: #00B4D8;
+  --bubu-westie-white: #FFFFFF;
+  --bubu-warning-amber: #F59E0B;
+
+  --bubu-font-en: 'Montserrat', -apple-system, BlinkMacSystemFont, sans-serif;
+  --bubu-font-zh: 'Alibaba PuHuiTi', 'PingFang SC', 'Microsoft YaHei', sans-serif;
+}

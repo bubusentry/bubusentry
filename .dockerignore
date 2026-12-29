@@ -1,0 +1,44 @@
+# Git & editor artifacts
+.git
+.gitignore
+.DS_Store
+.vscode
+.idea
+.agents
+
+# Python caches & virtualenvs
+**/__pycache__/
+**/*.py[cod]
+*.egg-info/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.venv/
+venv/
+
+# Local runtime data, SQLite databases, backups, logs & uploads (NEVER ship in images!)
+*.sqlite3
+*.sqlite3-*
+*.db
+*.db-*
+*.bak
+*.bak-*
+backend/*.sqlite3*
+backend/*.bak*
+backend/logs/
+backend/media/
+backend/staticfiles/
+backend/.env
+backend/.env.*
+.env
+.env.*
+
+# Frontend build outputs & caches
+web/node_modules/
+web/dist/
+web/.vite/
+
+# Docs & test suite (not needed in backend runtime image)
+docs/
+tests/
+scripts/

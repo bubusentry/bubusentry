@@ -1,0 +1,198 @@
+# =============================================================================
+# BubuSentry Production-Ready Docker Compose Stack
+# Choose ONE database profile:
+#   PostgreSQL 15 (Recommended): docker compose --profile postgres up -d --build
+#   MySQL 8.0:                   docker compose --profile mysql up -d --build
+# =============================================================================
+services:
+  # ===========================================================================
+  # Database Options (--profile postgres OR --profile mysql)
+  # ===========================================================================
+  postgres:
+    image: postgres:15-alpine
+    container_name: bubusentry-postgres
+    profiles: ["postgres"]
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-bubusentry}
+      POSTGRES_USER: ${POSTGRES_USER:-bubusentry}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-change_me_pg}
+      TZ: Asia/Shanghai
+    command: ["postgres", "-c", "max_connections=300"]
+    ports:
+      - "${POSTGRES_PORT_BIND:-127.0.0.1:5432}:5432"
+    volumes:
+      - pg_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-bubusentry} -d ${POSTGRES_DB:-bubusentry}"]
+      interval: 5s
+      timeout: 5s
+      retries: 12
+
+  mysql:
+    image: mysql:8.0
+    container_name: bubusentry-mysql
+    profiles: ["mysql"]
+    restart: unless-stopped
+    environment:
+      MYSQL_DATABASE: ${MYSQL_DATABASE:-bubusentry}
+      MYSQL_USER: ${MYSQL_USER:-bubusentry}
+      MYSQL_PASSWORD: ${MYSQL_PASSWORD:-change_me_mysql}
+      MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD:-change_me_mysql_root}
+      TZ: Asia/Shanghai
+    command:
+      - --character-set-server=utf8mb4
+      - --collation-server=utf8mb4_unicode_ci
+      - --max_connections=1000
+    ports:
+      - "${MYSQL_PORT_BIND:-127.0.0.1:3306}:3306"
+    volumes:
+      - mysql_data:/var/lib/mysql
+    healthcheck:
+      test: ["CMD", "mysqladmin", "ping", "-h", "localhost", "-uroot", "-p${MYSQL_ROOT_PASSWORD:-change_me_mysql_root}"]
+      interval: 5s
+      timeout: 5s
+      retries: 15
+
+  # ===========================================================================
+  # Redis 7 (Broker, Cache, Distributed Lock, Webhook Rate Limit, SSE PubSub)
+  # ===========================================================================
+  redis:
+    image: redis:7-alpine
+    container_name: bubusentry-redis
+    restart: unless-stopped
+    command: redis-server --appendonly yes --requirepass ${REDIS_PASSWORD:-change_me_redis}
+    ports:
+      - "${REDIS_PORT_BIND:-127.0.0.1:6379}:6379"
+    volumes:
+      - redis_data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "-a", "${REDIS_PASSWORD:-change_me_redis}", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  # ===========================================================================
+  # BubuSentry Backend API (ASGI / Uvicorn + Auto Migrate & Bootstrap)
+  # ===========================================================================
+  backend:
+    build:
+      context: .
+      dockerfile: docker/backend/Dockerfile
+    container_name: bubusentry-backend
+    restart: unless-stopped
+    depends_on:
+      redis:
+        condition: service_healthy
+    env_file:
+      - .env
+    environment:
+      PYTHONUNBUFFERED: "1"
+      TZ: Asia/Shanghai
+    ports:
+      - "${BACKEND_PORT_BIND:-8000}:8000"
+    volumes:
+      - ./backend/plugins:/app/plugins
+      - backend_media:/app/media
+    command: >
+      sh -c "python manage.py migrate --noinput &&
+             python manage.py bootstrap_bubusentry &&
+             uvicorn application.asgi:application --host 0.0.0.0 --port 8000 --workers ${UVICORN_WORKERS:-4}"
+    healthcheck:
+      test: ["CMD-SHELL", "python -c 'import urllib.request; urllib.request.urlopen(\"http://127.0.0.1:8000/healthz\", timeout=3)'"]
+      interval: 10s
+      timeout: 5s
+      retries: 6
+
+  # ===========================================================================
+  # Celery Worker (Ingest, Notification, AI Diagnosis, CMDB & Directory Sync)
+  # ===========================================================================
+  celery-worker:
+    build:
+      context: .
+      dockerfile: docker/backend/Dockerfile
+    container_name: bubusentry-celery-worker
+    restart: unless-stopped
+    depends_on:
+      redis:
+        condition: service_healthy
+      backend:
+        condition: service_healthy
+    env_file:
+      - .env
+    environment:
+      PYTHONUNBUFFERED: "1"
+      TZ: Asia/Shanghai
+    volumes:
+      - ./backend/plugins:/app/plugins
+      - backend_media:/app/media
+    command: celery -A application worker -l info -Q bubusentry.ingest,bubusentry.default --concurrency=${CELERY_CONCURRENCY:-4}
+
+  # ===========================================================================
+  # Celery Beat (Scheduled Auto-Resolve, CMDB/Identity Sync, Escalation & Cleanup)
+  # ===========================================================================
+  celery-beat:
+    build:
+      context: .
+      dockerfile: docker/backend/Dockerfile
+    container_name: bubusentry-celery-beat
+    restart: unless-stopped
+    depends_on:
+      redis:
+        condition: service_healthy
+      backend:
+        condition: service_healthy
+    env_file:
+      - .env
+    environment:
+      PYTHONUNBUFFERED: "1"
+      TZ: Asia/Shanghai
+    volumes:
+      - ./backend/plugins:/app/plugins
+    command: celery -A application beat -l info
+
+  # ===========================================================================
+  # Long-Connection IM Gateway (WeCom AI Bot WS & Future Feishu/DingTalk Streams)
+  # ===========================================================================
+  im-gateway:
+    build:
+      context: .
+      dockerfile: docker/backend/Dockerfile
+    container_name: bubusentry-im-gateway
+    restart: unless-stopped
+    depends_on:
+      redis:
+        condition: service_healthy
+      backend:
+        condition: service_healthy
+    env_file:
+      - .env
+    environment:
+      PYTHONUNBUFFERED: "1"
+      TZ: Asia/Shanghai
+    volumes:
+      - ./backend/plugins:/app/plugins
+    command: python manage.py run_im_gateway
+
+  # ===========================================================================
+  # BubuSentry Frontend Web Console (Vue 3 + Nginx Reverse Proxy + SSE Tuned)
+  # ===========================================================================
+  web:
+    build:
+      context: .
+      dockerfile: docker/web/Dockerfile
+    container_name: bubusentry-web
+    restart: unless-stopped
+    depends_on:
+      backend:
+        condition: service_healthy
+    ports:
+      - "${WEB_PORT_BIND:-8080}:8080"
+    volumes:
+      - ./docker/nginx/default.conf:/etc/nginx/conf.d/default.conf:ro
+
+volumes:
+  pg_data:
+  mysql_data:
+  redis_data:
+  backend_media:

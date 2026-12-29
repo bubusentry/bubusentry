@@ -1,0 +1,48 @@
+name: Feature Request / Plugin Proposal
+description: Propose a new capability, integration plugin, or UX improvement.
+title: "[Feature]: "
+labels: ["enhancement"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        BubuSentry follows a **Configuration-First & Plugin-First** philosophy: core workflows stay clean and vendor-neutral while platform integrations live inside plugins.
+
+  - type: textarea
+    id: problem
+    attributes:
+      label: Problem Statement (Who / Scenario / Pain Point)
+      description: Who encounters this issue, in what On-Call or alert-governance scenario, and why are existing capabilities insufficient?
+    validations:
+      required: true
+
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Proposed Solution
+      description: Describe the expected behavior, configuration model, or plugin extension point.
+    validations:
+      required: true
+
+  - type: dropdown
+    id: area
+    attributes:
+      label: Area
+      options:
+        - Inbound Alert Adapter Plugin
+        - Notification Channel Plugin
+        - AI SRE Agent / MCP / LLM Plugin
+        - CMDB / Identity Directory Plugin
+        - Outbound Connector Plugin (ITSM / CI/CD)
+        - Alert Pipeline / Routing / On-Call / Workflows
+        - Status Page / Postmortems / Analytics
+        - UI / i18n / Deployment / Docs
+    validations:
+      required: true
+
+  - type: checkboxes
+    id: contribution
+    attributes:
+      label: Willingness to Contribute
+      options:
+        - label: I would like to submit a Pull Request for this feature.

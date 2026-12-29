@@ -1,0 +1,46 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+	<head>
+		<meta charset="utf-8" />
+		<meta http-equiv="X-UA-Compatible" content="IE=edge" />
+		<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+		<meta
+			name="keywords"
+			content="BubuSentry, 布布哨兵, 智能告警中台, 告警收敛, 告警治理, On-Call, 故障响应"
+		/>
+		<meta
+			name="description"
+			content="BubuSentry（布布哨兵）企业级多源告警收敛、智能降噪与 On-Call 故障协同响应平台"
+		/>
+		<link rel="icon" href="/icons/favicon.ico" sizes="any" />
+		<link rel="icon" type="image/png" sizes="32x32" href="/icons/favicon-32x32.png" />
+		<link rel="icon" type="image/png" sizes="16x16" href="/icons/favicon-16x16.png" />
+		<link rel="apple-touch-icon" href="/icons/apple-touch-icon.png" />
+		<title>BubuSentry · 布布哨兵</title>
+		<script>
+			(function () {
+				try {
+					var mode = localStorage.getItem('bubusentry_appearance_mode') || 'system';
+					var prefersDark = window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches;
+					var isDark = mode === 'dark' || (mode === 'system' && prefersDark);
+					var root = document.documentElement;
+					if (isDark) {
+						root.classList.add('dark');
+						root.setAttribute('data-theme', 'dark');
+						root.style.colorScheme = 'dark';
+					} else {
+						root.classList.remove('dark');
+						root.removeAttribute('data-theme');
+						root.style.colorScheme = 'light';
+					}
+					var lang = localStorage.getItem('bubusentry_locale');
+					if (lang === 'en') root.lang = 'en';
+				} catch (e) {}
+			})();
+		</script>
+	</head>
+	<body>
+		<div id="app"></div>
+		<script type="module" src="/src/main.ts"></script>
+	</body>
+</html>
