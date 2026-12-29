@@ -13,6 +13,12 @@
 </p>
 
 <p align="center">
+  <a href="https://bubusentry.com/?lang=en">Website</a> ·
+  <a href="https://bubusentry.com/docs/quickstart?lang=en">Documentation</a> ·
+  <a href="https://bubusentry.com/?lang=en#demo-slot">Live Demo</a>
+</p>
+
+<p align="center">
   <img src="https://img.shields.io/badge/AI-SRE%20Agent%20%2B%20MCP%20Server-FF6B35?logo=openai&logoColor=white" alt="AI SRE Agent + MCP" />
   <img src="https://img.shields.io/badge/LLM-OpenAI%20%7C%20Claude%20%7C%20DeepSeek%20%7C%20Ollama-00B4D8" alt="Multi-LLM" />
   <img src="https://img.shields.io/badge/IM-WeCom%20%7C%20Feishu%20%7C%20DingTalk%20%7C%20SMS%2FVoice-07C160" alt="Omnichannel IM" />
@@ -21,6 +27,9 @@
 </p>
 
 **BubuSentry** is a self-hostable, **AI-Native alert governance and On-Call incident response platform** designed for mid-to-large engineering and SRE teams. Starting from multi-source alert storm convergence across Prometheus, Zabbix, and cloud monitors, it closes the full loop from **noise reduction & explainable routing → On-Call paging & IM War Rooms → controlled SRE Agent diagnosis & bi-directional MCP → public status pages → postmortems & SLA governance**.
+
+> [!TIP]
+> **Try BubuSentry Live (No Setup Needed):** Open the [Live Demo Sandbox](https://bubusentry.com/?lang=en#demo-slot) on our website to copy the current sandbox credentials and launch `demo.bubusentry.com` (public sandbox resets automatically on a schedule; please do not enter real secrets).
 
 <p align="center">
   <img src="docs/images/en/01-ai-triage.png" alt="BubuSentry AI SRE Agent 3-Section Evidence Report and Citation Verification" width="100%" />

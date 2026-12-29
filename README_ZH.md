@@ -13,6 +13,12 @@
 </p>
 
 <p align="center">
+  <a href="https://bubusentry.com/?lang=zh">官方网站</a> ·
+  <a href="https://bubusentry.com/docs/quickstart?lang=zh">操作文档</a> ·
+  <a href="https://bubusentry.com/?lang=zh#demo-slot">在线体验 Demo</a>
+</p>
+
+<p align="center">
   <img src="https://img.shields.io/badge/AI-SRE%20Agent%20%2B%20MCP%20Server-FF6B35?logo=openai&logoColor=white" alt="AI SRE Agent + MCP" />
   <img src="https://img.shields.io/badge/LLM-OpenAI%20%7C%20Claude%20%7C%20DeepSeek%20%7C%20Ollama-00B4D8" alt="Multi-LLM" />
   <img src="https://img.shields.io/badge/IM-企微%20%7C%20飞书%20%7C%20钉钉%20%7C%20短信语音-07C160" alt="Omnichannel IM" />
@@ -21,6 +27,9 @@
 </p>
 
 **BubuSentry（布布哨兵）** 是一款可私有化部署、面向中大型研发与 SRE 团队的 **AI-Native 多源告警治理与 On-Call 故障响应平台**。从 Prometheus、Zabbix、公有云等海量告警风暴收敛出发，打通**降噪与可解释路由 → On-Call 值班强叫醒与国产 IM 作战室 → 可控 SRE Agent 证据研判与双向 MCP → 对外状态页通报 → 复盘督办与 SLA 治理**全闭环。
+
+> [!TIP]
+> **免部署在线体验：** 前往官网 [在线体验环境](https://bubusentry.com/?lang=zh#demo-slot) 一键复制当前体验账号密码并打开 `demo.bubusentry.com`（公开沙箱定时自动重置，请勿填入真实密钥或生产凭证）。
 
 <p align="center">
   <img src="docs/images/zh/01-ai-triage.png" alt="BubuSentry AI SRE Agent 三段式证据研判与引用核验" width="100%" />
