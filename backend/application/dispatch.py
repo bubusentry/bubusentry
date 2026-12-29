@@ -1,12 +1,37 @@
 #!/usr/bin/env python
 # -*- coding: utf-8 -*-
+import logging
+
 from django.conf import settings
 from django.core.cache import cache
 from django.db import connection
+from django.db.models import Count, Max
 
 from core.utils.validator import CustomValidationError
 
+logger = logging.getLogger(__name__)
+
 dispatch_db_type = getattr(settings, "DISPATCH_DB_TYPE", "memory")  # redis
+_SYSTEM_CONFIG_STAMP_BY_SCHEMA: dict[str, tuple[int, str]] = {}
+
+
+def _get_system_config_db_stamp() -> tuple[int, str]:
+    """Lightweight freshness stamp across multi-worker processes and external DB resets."""
+    from core.system.models import SystemConfig
+
+    agg = SystemConfig.objects.filter(parent_id__isnull=False).aggregate(
+        cnt=Count("id"),
+        max_upd=Max("update_datetime"),
+    )
+    cnt = int(agg.get("cnt") or 0)
+    max_upd = agg.get("max_upd")
+    return (cnt, max_upd.isoformat() if max_upd is not None else "")
+
+
+def _schema_cache_key(schema_name=None) -> str:
+    if is_tenants_mode():
+        return str(schema_name or connection.tenant.schema_name)
+    return "__default__"
 
 
 def is_tenants_mode():
@@ -114,35 +139,52 @@ def schedule_system_config_refresh():
 
 def refresh_system_config():
     """刷新系统配置缓存"""
+    fresh = _get_all_system_config()
+    stamp = _get_system_config_db_stamp()
     if dispatch_db_type == "redis":
-        cache.set("init_system_config", _get_all_system_config())
+        try:
+            cache.set("init_system_config", fresh)
+        except Exception as exc:
+            logger.warning("Failed updating Redis system config cache: %s", exc)
+        _SYSTEM_CONFIG_STAMP_BY_SCHEMA[_schema_cache_key()] = stamp
         return
     if is_tenants_mode():
         from django_tenants.utils import get_tenant_model, tenant_context
 
         for tenant in get_tenant_model().objects.filter():
             with tenant_context(tenant):
-                settings.SYSTEM_CONFIG[connection.tenant.schema_name] = _get_all_system_config()
+                skey = connection.tenant.schema_name
+                settings.SYSTEM_CONFIG[skey] = _get_all_system_config()
+                _SYSTEM_CONFIG_STAMP_BY_SCHEMA[skey] = _get_system_config_db_stamp()
     else:
-        settings.SYSTEM_CONFIG = _get_all_system_config()
+        settings.SYSTEM_CONFIG = fresh
+        _SYSTEM_CONFIG_STAMP_BY_SCHEMA["__default__"] = stamp
 
 
 def get_system_config(schema_name=None):
     """
     获取系统配置中所有配置（缓存中仅保存密文，读取时按需解密返回）。
     处于未提交事务内时直接读取当前事务数据库视图，不污染跨请求共享缓存。
+    多 Worker 或外部重置数据库时通过轻量版本戳自动刷新，避免进程内存脏读。
     """
     if connection.in_atomic_block:
         return _decrypt_system_config_map(_get_all_system_config())
     if dispatch_db_type == "redis":
-        init_cfg_data = cache.get("init_system_config")
-        if not init_cfg_data:
-            refresh_system_config()
-        return _decrypt_system_config_map(cache.get("init_system_config") or {})
-    if not settings.SYSTEM_CONFIG:
+        try:
+            init_cfg_data = cache.get("init_system_config")
+            if not init_cfg_data:
+                refresh_system_config()
+                init_cfg_data = cache.get("init_system_config") or {}
+            return _decrypt_system_config_map(init_cfg_data)
+        except Exception:
+            return _decrypt_system_config_map(_get_all_system_config())
+    skey = _schema_cache_key(schema_name)
+    current_stamp = _get_system_config_db_stamp()
+    cached_stamp = _SYSTEM_CONFIG_STAMP_BY_SCHEMA.get(skey)
+    if not settings.SYSTEM_CONFIG or cached_stamp != current_stamp:
         refresh_system_config()
     if is_tenants_mode():
-        system_cfg = settings.SYSTEM_CONFIG[schema_name or connection.tenant.schema_name]
+        system_cfg = settings.SYSTEM_CONFIG.get(schema_name or connection.tenant.schema_name)
     else:
         system_cfg = settings.SYSTEM_CONFIG
     return _decrypt_system_config_map(system_cfg or {})
@@ -155,11 +197,14 @@ def get_system_config_values(key, schema_name=None):
     if connection.in_atomic_block:
         return decrypt_system_config_value(_get_all_system_config().get(key))
     if dispatch_db_type == "redis":
-        system_config = cache.get("init_system_config")
-        if not system_config:
-            refresh_system_config()
-            system_config = cache.get("init_system_config") or {}
-        return decrypt_system_config_value(system_config.get(key))
+        try:
+            system_config = cache.get("init_system_config")
+            if not system_config:
+                refresh_system_config()
+                system_config = cache.get("init_system_config") or {}
+            return decrypt_system_config_value(system_config.get(key))
+        except Exception:
+            return decrypt_system_config_value(_get_all_system_config().get(key))
     system_config = get_system_config(schema_name)
     return system_config.get(key)
 

@@ -138,27 +138,43 @@ export default defineComponent({
 		const currentTime = computed(() => {
 			return getLocalizedGreeting(new Date());
 		});
-		// 是否关闭验证码
+		// 是否开启验证码（严格布尔解析，默认关闭）
 		const isShowCaptcha = computed(() => {
-			return SystemConfigStore().systemConfig['base.captcha_state'];
+			const raw = SystemConfigStore().systemConfig['base.captcha_state'];
+			return raw === true || raw === 1 || raw === 'true' || raw === '1';
 		});
 
 		const getCaptcha = async () => {
+			if (!isShowCaptcha.value) return;
 			loginApi.getCaptcha().then((ret: any) => {
-				state.ruleForm.captchaImgBase = ret.data.image_base;
-				state.ruleForm.captchaKey = ret.data.key;
+				state.ruleForm.captchaImgBase = ret.data?.image_base || '';
+				state.ruleForm.captchaKey = ret.data?.key ?? '';
 			});
 		};
 		const applyBtnClick = async () => {
 			window.open(getBaseURL('/api/system/apply_for_trial/'));
 		};
-    const refreshCaptcha = async () => {
-			state.ruleForm.captcha=''
+		const refreshCaptcha = async () => {
+			state.ruleForm.captcha = '';
+			if (!isShowCaptcha.value) return;
 			loginApi.getCaptcha().then((ret: any) => {
-				state.ruleForm.captchaImgBase = ret.data.image_base;
-				state.ruleForm.captchaKey = ret.data.key;
+				state.ruleForm.captchaImgBase = ret.data?.image_base || '';
+				state.ruleForm.captchaKey = ret.data?.key ?? '';
 			});
 		};
+		watch(
+			isShowCaptcha,
+			(enabled) => {
+				if (enabled) {
+					getCaptcha();
+				} else {
+					state.ruleForm.captcha = '';
+					state.ruleForm.captchaKey = '';
+					state.ruleForm.captchaImgBase = '';
+				}
+			},
+			{ immediate: true }
+		);
 		const loginClick = async () => {
 			if (!formRef.value) return;
 			await formRef.value.validate((valid: any) => {
@@ -202,8 +218,7 @@ export default defineComponent({
 			NextLoading.start();
 		};
 		onMounted(() => {
-			getCaptcha();
-			//获取系统配置
+			//获取系统配置（若开启验证码则由 watch 自动拉取图片）
 			SystemConfigStore().getSystemConfigs();
 		});
     // 是否显示申请试用按钮

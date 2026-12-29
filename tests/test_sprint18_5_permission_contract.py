@@ -1321,3 +1321,89 @@ class TestSprint185StageABaselineAndContracts:
         d1 = r_all.json()["data"]
         assert d1["dept_user"] == 3
         assert d1["sub_dept_map"] == [{"name": "Child Org", "count": 2}]
+
+    def test_login_captcha_default_off_and_parity_across_status_string_and_stale_cache(self, db):
+        import hashlib
+        import json
+        from pathlib import Path
+        from django.conf import settings as django_settings
+        from captcha.models import CaptchaStore
+        from application import dispatch
+
+        # 1. Fixture default MUST be disabled (value=False) with no required rule blocking switch=False
+        fixture_path = Path(django_settings.BASE_DIR) / "core" / "system" / "fixtures" / "init_systemconfig.json"
+        fixture_groups = json.loads(fixture_path.read_text(encoding="utf-8"))
+        base_group = next(g for g in fixture_groups if g.get("key") == "base")
+        captcha_fixture = next(c for c in base_group.get("children", []) if c.get("key") == "captcha_state")
+        assert captcha_fixture["value"] is False
+        assert captcha_fixture.get("rule") == []
+
+        m = _make_identity_matrix(db)
+        sup = m["superuser"]
+        right_md5 = hashlib.md5(b"TestPass123!").hexdigest()
+        anon = APIClient()
+
+        base_parent, _ = SystemConfig.objects.update_or_create(
+            key="base", parent=None, defaults={"title": "基础配置", "status": True}
+        )
+
+        # 2. Unconfigured captcha_state -> defaults to disabled, login succeeds without captcha
+        SystemConfig.objects.filter(parent=base_parent, key="captcha_state").delete()
+        r_cap0 = anon.get("/api/captcha/")
+        assert r_cap0.status_code == 200 and r_cap0.json()["data"] == {}
+        r_login0 = anon.post("/api/login/", {"username": sup.username, "password": right_md5}, format="json")
+        assert r_login0.status_code == 200 and r_login0.json().get("code") == 2000
+
+        # 3. Frontend-hidden (status=False) even when value=True -> init settings omits it AND login does NOT require captcha
+        cfg, _ = SystemConfig.objects.update_or_create(
+            key="captcha_state",
+            parent=base_parent,
+            defaults={"title": "开启验证码", "value": True, "status": False, "form_item_type": 9},
+        )
+        r_init1 = anon.get("/api/init/settings/")
+        assert r_init1.status_code == 200 and "base.captcha_state" not in r_init1.json()["data"]
+        r_cap1 = anon.get("/api/captcha/")
+        assert r_cap1.status_code == 200 and r_cap1.json()["data"] == {}
+        r_login1 = anon.post("/api/login/", {"username": sup.username, "password": right_md5}, format="json")
+        assert r_login1.status_code == 200 and r_login1.json().get("code") == 2000
+
+        # 4. String "false" value & stale in-memory SYSTEM_CONFIG (simulating multi-worker drift) -> disabled & fresh
+        SystemConfig.objects.filter(pk=cfg.pk).update(status=True, value="false")
+        django_settings.SYSTEM_CONFIG = {"base.captcha_state": True}
+        dispatch._SYSTEM_CONFIG_STAMP_BY_SCHEMA["__default__"] = (-1, "stale")
+        r_init2 = anon.get("/api/init/settings/")
+        assert r_init2.status_code == 200 and r_init2.json()["data"]["base.captcha_state"] is False
+        r_login2 = anon.post("/api/login/", {"username": sup.username, "password": right_md5}, format="json")
+        assert r_login2.status_code == 200 and r_login2.json().get("code") == 2000
+
+        # 5. Explicitly enabled (status=True, value=True) -> enforces captcha cleanly (400 without KeyError) & accepts valid code
+        cfg.status = True
+        cfg.value = True
+        cfg.save()
+        r_init3 = anon.get("/api/init/settings/")
+        assert r_init3.status_code == 200 and r_init3.json()["data"]["base.captcha_state"] is True
+        r_cap3 = anon.get("/api/captcha/")
+        assert r_cap3.status_code == 200 and r_cap3.json()["data"].get("key")
+        # Missing captcha / missing captchaKey returns clean ErrorResponse (code 4000, never 500 KeyError)
+        r_missing = anon.post("/api/login/", {"username": sup.username, "password": right_md5}, format="json")
+        assert r_missing.status_code == 200 and r_missing.json().get("code") == 4000
+        assert "验证码" in str(r_missing.json().get("msg", ""))
+        r_nokey = anon.post(
+            "/api/login/",
+            {"username": sup.username, "password": right_md5, "captcha": "abcd"},
+            format="json",
+        )
+        assert r_nokey.status_code == 200 and r_nokey.json().get("code") == 4000
+        assert "验证码" in str(r_nokey.json().get("msg", ""))
+        cap_obj = CaptchaStore.objects.get(pk=r_cap3.json()["data"]["key"])
+        r_ok = anon.post(
+            "/api/login/",
+            {
+                "username": sup.username,
+                "password": right_md5,
+                "captcha": cap_obj.response,
+                "captchaKey": cap_obj.id,
+            },
+            format="json",
+        )
+        assert r_ok.status_code == 200 and r_ok.json().get("code") == 2000

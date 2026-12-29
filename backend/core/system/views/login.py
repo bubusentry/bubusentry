@@ -20,8 +20,35 @@ from rest_framework_simplejwt.serializers import TokenObtainPairSerializer
 from rest_framework_simplejwt.views import TokenObtainPairView
 from django.conf import settings
 from application import dispatch
-from core.system.models import Users
+from core.system.models import SystemConfig, Users
 from core.system.views.user import ensure_active_superusers_preserved
+
+
+def parse_bool_config_value(raw) -> bool:
+    """Safely parse boolean SystemConfig values (never treating string 'false'/'0' as True)."""
+    if isinstance(raw, bool):
+        return raw
+    if isinstance(raw, (int, float)):
+        return bool(raw)
+    if isinstance(raw, str):
+        return raw.strip().lower() in ("true", "1", "yes", "on")
+    return False
+
+
+def is_login_captcha_enabled() -> bool:
+    """
+    Single source of truth for login image captcha enforcement across CaptchaView,
+    LoginSerializer, and InitSettingsViewSet.
+    Defaults to False when unconfigured, hidden from frontend (status=False), or set to falsy.
+    """
+    row = (
+        SystemConfig.objects.filter(parent__key="base", key="captcha_state")
+        .values("value", "status")
+        .first()
+    )
+    if not row or not row.get("status"):
+        return False
+    return parse_bool_config_value(row.get("value"))
 from core.utils.json_response import ErrorResponse, DetailResponse
 from core.utils.request_util import save_login_log
 from core.utils.serializers import CustomModelSerializer
@@ -40,7 +67,7 @@ class CaptchaView(APIView):
     )
     def get(self, request):
         data = {}
-        if dispatch.get_system_config_values("base.captcha_state"):
+        if is_login_captcha_enabled():
             hashkey = CaptchaStore.generate_key()
             id = CaptchaStore.objects.filter(hashkey=hashkey).first().id
             imgage = captcha_image(request, hashkey)
@@ -103,12 +130,15 @@ class LoginSerializer(TokenObtainPairSerializer):
 
     def validate(self, attrs):
         captcha = self.initial_data.get("captcha", None)
-        if dispatch.get_system_config_values("base.captcha_state"):
-            if captcha is None:
+        if is_login_captcha_enabled():
+            if captcha is None or str(captcha).strip() == "":
                 raise CustomValidationError("验证码不能为空")
-            self.image_code = CaptchaStore.objects.filter(
-                id=self.initial_data["captchaKey"]
-            ).first()
+            captcha_key = self.initial_data.get("captchaKey")
+            self.image_code = (
+                CaptchaStore.objects.filter(id=captcha_key).first()
+                if captcha_key not in (None, "")
+                else None
+            )
             five_minute_ago = timezone.now() - timedelta(hours=0, minutes=5, seconds=0)
             if self.image_code and five_minute_ago > self.image_code.expiration:
                 self.image_code and self.image_code.delete()

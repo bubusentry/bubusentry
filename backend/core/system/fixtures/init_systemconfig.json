@@ -44,17 +44,12 @@
                 "parent": 10,
                 "title": "开启验证码",
                 "key": "captcha_state",
-                "value": true,
+                "value": false,
                 "sort": 1,
                 "status": true,
                 "data_options": null,
                 "form_item_type": 9,
-                "rule": [
-                    {
-                        "message": "必填项不能为空",
-                        "required": true
-                    }
-                ],
+                "rule": [],
                 "placeholder": "请选择",
                 "setting": null,
                 "children": []

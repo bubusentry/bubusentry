@@ -26,8 +26,8 @@ const clearFlags = reactive<Record<string, boolean>>({});
 
 const resolveItemRules = (item: any) => {
 	const rawRules = Array.isArray(item?.rule) ? item.rule : [];
-	if (item?.is_sensitive) {
-		// Allow keeping existing secret blank, explicitly clearing it, or saving sibling settings when unconfigured
+	if (item?.is_sensitive || item?.form_item_type_label === 'switch' || item?.form_item_type === 9) {
+		// Allow keeping existing secret blank, explicitly clearing it, or saving boolean switches set to false
 		return rawRules.filter((r: any) => !r?.required);
 	}
 	return rawRules;

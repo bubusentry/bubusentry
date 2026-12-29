@@ -445,5 +445,9 @@ class InitSettingsViewSet(APIView):
             for k, v in data.items()
             if k in self.PUBLIC_INIT_SETTINGS_ALLOWLIST and k not in backend_config
         }
+        if "base.captcha_state" in data:
+            from core.system.views.login import parse_bool_config_value
+
+            data["base.captcha_state"] = parse_bool_config_value(data["base.captcha_state"])
         data = self.filter_system_config_values(data=data)
         return DetailResponse(data=data)
