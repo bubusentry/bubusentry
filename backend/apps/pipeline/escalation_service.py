@@ -605,13 +605,12 @@ def execute_escalation_step_impl(
     if mark_event_pending:
         try:
             from apps.incidents.service import emit_pending_escalation_event
-
             emit_pending_escalation_event(exec_row.pk)
         except Exception:
-            logger.exception(
-                "Failed to emit pending incident.escalated for exec #%s (retained pending for Beat recovery)",
-                exec_row.pk,
-            )
+            logger.exception("Failed to emit pending incident.escalated for exec #%s", exec_row.pk)
+    if not is_initial_dispatch and recipients:
+        from apps.incidents.warroom_linkage import enqueue_warroom_member_sync
+        enqueue_warroom_member_sync(incident.id, extra_user_ids=[u.id for u in recipients], reason="escalate")
 
     next_enqueued = False
     if next_slot is not None:

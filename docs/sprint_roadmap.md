@@ -447,8 +447,11 @@
   - 先拆后堆（守 Gate 11）：拆出 `apps/incidents/warroom_chatops.py`（`warroom.py` 989 → 699 行）与 `apps/incidents/merge_commands.py`（`commands.py` 998 → 692 行），保留全部原有导出并纳入 Gate 9/10 永久守卫。
   - 沉淀平台无关 `IncidentCardSpec`（`apps/notifications/card_spec.py`）与可配置 `im_card_policy` 解析，无 CMDB/变更/AI 依赖时平滑省略不占位；新增双库兼容回执索引表 `IncidentMessageReceipt`（唯一约束 `(channel, external_message_id)` + 单调 `card_version`）。
   - 在 `BaseChannelPlugin` 扩展 4 项显式能力与默认 Fail-Closed/显式跳过契约：`card_update`、`warroom_sync_members`、`warroom_rename_group`、`warroom_archive_group`。
-- **S19-02 · 统一入站动作扩展 + 跨入口异步原地刷卡引擎 + 成员/关单/显式收录核心联动 📋 待开工**
-  - 扩展 `execute_inbound_intent` 支持暂缓（15m/1h/4h）、改级（P0–P3）、转派、卡片一键拉群、触发只读 AI 研判；建立 `card_sync.py` 跨入口 `on_commit` 单调刷卡引擎、升级/转派自动补拉成员（只增不踢）、结案改名与可选延迟归档、以及零单号指令与显式时间线收录服务。
+- **S19-02 · 统一卡片动作扩展 + 跨入口异步原地刷卡引擎 + 作战室动态联动与显式收录 ✅ 已完成**
+  - 严格坚持 **Card-First**：保留存量斜杠指令不扩张，在 `inbound.py` 统一扩展 5 类卡片动作（`snooze` / `severity` / `reassign` 跨空间校验 / `create_warroom` 幂等 / `ai_triage` 只读）及 `evidence_capture` 意图。
+  - 新增 `apps/notifications/card_sync.py`：跨入口 `on_commit` 异步原地刷卡引擎（锁外插件 I/O、单调 `card_version` 防乱序覆盖、`content_hash` 无变更跳过、单渠道失败隔离与脱敏、`EXPIRED` 止损）。
+  - 新增 `apps/incidents/warroom_linkage.py`：空间可配 `warroom_policy`（默认保守态），支持转派/升级增量补拉成员（只增不踢）、结案防重复前缀改名、可选延迟归档与重开自动取消归档（Beat 锁内二次复验防竞态误归档）。
+  - 在 `warroom_chatops.py` 新增显式证据收录 `ingest_warroom_evidence`（支持写入时间线或已有复盘改进项，按 `(incident_id, source_message_id)` 幂等防重，绝不静默抓全量聊天）。
 - **S19-03 · 飞书 WebSocket 插件全能力标杆打通（`feishu_ws` 先拆后堆 + `feishu_card.py`）📋 待开工**
 - **S19-04 · 企业微信双插件打通（`wecom_app` + `wecom_aibot` 先拆后堆 + 超窗显式跳过语义）📋 待开工**
 - **S19-05 · 钉钉 Stream 插件全能力打通（`dingtalk_stream` 先拆后堆 + 可选场景群模板 ID 配置化建群/拉人）📋 待开工**

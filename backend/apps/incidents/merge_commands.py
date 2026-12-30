@@ -154,6 +154,7 @@ def merge_incidents(
     now = timezone.now()
     actor_label = _actor_name(actor)
     merged_nos: list[str] = []
+    merged_src_ids: list[int] = []
 
     candidate_src_ids = [
         s.id for s in source_incidents if s.id != target.id and s.workspace_id == target.workspace_id
@@ -255,6 +256,7 @@ def merge_incidents(
                 meta={"merged_into_id": locked_target.id, "merged_into_no": locked_target.incident_no},
             )
             merged_nos.append(src.incident_no)
+            merged_src_ids.append(src.id)
 
         if not merged_nos:
             target.severity = locked_target.severity
@@ -282,6 +284,13 @@ def merge_incidents(
         )
 
         transaction.on_commit(lambda i=locked_target: svc._broadcast_incident(i, "incident.updated"))
+        from apps.notifications.card_sync import enqueue_incident_card_sync
+        from .warroom_linkage import enqueue_incident_resolved_warroom_linkage
+
+        enqueue_incident_card_sync(locked_target.id, locked_target.workspace_id)
+        for src_id in merged_src_ids:
+            enqueue_incident_card_sync(src_id, locked_target.workspace_id)
+            enqueue_incident_resolved_warroom_linkage(src_id)
         svc._emit_incident_outbound(
             locked_target,
             "incident.merged",
@@ -342,6 +351,11 @@ def attach_alerts_to_incident(incident: Incident, alert_ids: list[int], actor) -
             meta={"attached_alert_ids": attached_ids},
         )
         transaction.on_commit(lambda i=locked_incident: svc._broadcast_incident(i, "incident.updated"))
+        from apps.notifications.card_sync import enqueue_incident_card_sync
+
+        enqueue_incident_card_sync(locked_incident.id, locked_incident.workspace_id)
+        for prev_id in prev_inc_ids:
+            enqueue_incident_card_sync(prev_id, locked_incident.workspace_id)
         for aid in attached_ids:
             transaction.on_commit(lambda _aid=aid: svc._broadcast_alert_updated(_aid))
     return locked_incident

@@ -440,6 +440,10 @@ def execute_diagnosis_run(
                     logger.warning("Failed auto-applying suggested title for run#%s", run.id)
 
             _publish_run_sse(run)
+            if linked_inc is not None:
+                from apps.notifications.card_sync import enqueue_incident_card_sync
+
+                enqueue_incident_card_sync(linked_inc.id, linked_inc.workspace_id)
             return run
         except Exception as exc:
             logger.warning("AI provider %s failed on run#%s: %s", provider.name, run.id, exc)

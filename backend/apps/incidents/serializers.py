@@ -307,6 +307,18 @@ class IncidentReassignSerializer(serializers.Serializer):
         if not attrs.get("assignee") and not attrs.get("team"):
             raise serializers.ValidationError("必须指定新的负责人 (assignee_id) 或团队 (team_id)。")
         validate_workspace_fk_fields(self, attrs, {"team": "负责团队"})
+        assignee = attrs.get("assignee")
+        ws_id = self.context.get("workspace_id")
+        if assignee is not None and ws_id is not None:
+            from apps.workspace.models import WorkspaceRole
+            from apps.workspace.permissions import has_workspace_role
+
+            if not getattr(assignee, "is_active", False) or not has_workspace_role(
+                assignee, int(ws_id), WorkspaceRole.MEMBER
+            ):
+                raise serializers.ValidationError(
+                    {"assignee_id": "目标负责人必须已启用且在当前协作空间具备 MEMBER 及以上处置权限。"}
+                )
         return attrs
 
 

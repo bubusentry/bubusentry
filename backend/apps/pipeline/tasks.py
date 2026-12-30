@@ -173,3 +173,38 @@ def cleanup_historical_data(
         batch_size=batch_size,
         workspace_id=workspace_id,
     )
+
+
+@shared_task(name="apps.pipeline.tasks.sync_incident_cards")
+def sync_incident_cards(incident_id: int, workspace_id: int | None = None, card_version: int | None = None) -> dict:
+    from apps.notifications.card_sync import sync_incident_cards_impl
+
+    return sync_incident_cards_impl(incident_id, workspace_id=workspace_id, target_version=card_version)
+
+
+@shared_task(name="apps.pipeline.tasks.sync_warroom_members")
+def sync_warroom_members_task(incident_id: int, extra_user_ids: list[int] | None = None, reason: str = "reassign") -> dict:
+    from apps.incidents.warroom_linkage import sync_warroom_members_for_incident
+
+    return sync_warroom_members_for_incident(incident_id, extra_user_ids=extra_user_ids, reason=reason)
+
+
+@shared_task(name="apps.pipeline.tasks.handle_incident_resolved_warroom")
+def handle_incident_resolved_warroom_task(incident_id: int) -> dict:
+    from apps.incidents.warroom_linkage import handle_incident_resolved_warroom_linkage
+
+    return handle_incident_resolved_warroom_linkage(incident_id)
+
+
+@shared_task(name="apps.pipeline.tasks.handle_incident_reopened_warroom")
+def handle_incident_reopened_warroom_task(incident_id: int) -> dict:
+    from apps.incidents.warroom_linkage import handle_incident_reopened_warroom_linkage
+
+    return handle_incident_reopened_warroom_linkage(incident_id)
+
+
+@shared_task(name="apps.pipeline.tasks.archive_due_warrooms")
+def archive_due_warrooms(limit: int = 100) -> dict:
+    from apps.incidents.warroom_linkage import archive_due_warrooms_impl
+
+    return archive_due_warrooms_impl(limit=limit)

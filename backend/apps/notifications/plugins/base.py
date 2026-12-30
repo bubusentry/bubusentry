@@ -121,7 +121,7 @@ class CallbackActionIntent:
     The platform domain layer enforces tenant isolation, identity binding, and RBAC before executing mutations.
     """
 
-    kind: Literal["noop", "challenge", "card_action", "chatops_command", "voice_dtmf"] = "noop"
+    kind: Literal["noop", "challenge", "card_action", "chatops_command", "voice_dtmf", "evidence_capture"] = "noop"
     response_status: int = 200
     response_body: Any = "ok"
     response_content_type: str = "text/plain"
@@ -133,6 +133,8 @@ class CallbackActionIntent:
     incident_id: int | None = None
     dtmf_digit: str = ""
     caller_mobile: str = ""
+    source_message_id: str = ""
+    capture_target: str = "timeline"
     post_action_meta: dict[str, Any] = field(default_factory=dict)
 
 

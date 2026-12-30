@@ -128,16 +128,25 @@ def _execute_incident_card_action(
     source_label: str = "IM 机器人交互卡片",
 ) -> dict[str, Any]:
     """
-    Internal detailed incident card action executor (`ack:<incident_id>` / `resolve:<incident_id>`).
-    Enforces active channel, authoritative unique external identity, workspace MEMBER RBAC,
-    workspace isolation, terminal-state protection, and idempotent no-op semantics (WR-01/WR-06/V11-02).
+    Internal detailed incident card action executor (Card-First, S19-02).
+    Supported `action_key` formats:
+      - `ack:<incident_id>`
+      - `resolve:<incident_id>`
+      - `snooze:<incident_id>:<minutes>`
+      - `severity:<incident_id>:<P0|P1|P2|P3|P4>`
+      - `reassign:<incident_id>:user:<user_id>` | `reassign:<incident_id>:team:<team_id>`
+      - `create_warroom:<incident_id>`
+      - `ai_triage:<incident_id>` (read-only; requires VIEWER+)
+    Enforces active channel, authoritative unique external identity, workspace RBAC,
+    workspace isolation, terminal-state protection, and idempotent no-op semantics.
     """
     if not action_key or ":" not in action_key:
         return {"ok": False, "status_text": "未识别的操作指令", "applied": False, "incident_status": ""}
 
-    action_name, raw_id = action_key.split(":", 1)
-    action_name = action_name.strip().lower()
-    raw_id = raw_id.strip()
+    parts = [p.strip() for p in action_key.split(":")]
+    action_name = parts[0].lower()
+    raw_id = parts[1] if len(parts) > 1 else ""
+    extra_parts = parts[2:]
     if not raw_id.isdigit():
         return {"ok": False, "status_text": "无效的故障单编号", "applied": False, "incident_status": ""}
 
@@ -145,11 +154,11 @@ def _execute_incident_card_action(
     if not channel:
         return {"ok": False, "status_text": "通知渠道不存在或已停用", "applied": False, "incident_status": ""}
 
+    from apps.notifications.plugins.registry import channel_plugin_registry
+
+    plugin = channel_plugin_registry.get_or_none(channel.channel_type)
     eff_provider = provider
     if not eff_provider:
-        from apps.notifications.plugins.registry import channel_plugin_registry
-
-        plugin = channel_plugin_registry.get_or_none(channel.channel_type)
         eff_provider = (plugin.identity_provider() or plugin.platform_key()) if plugin else channel.channel_type
 
     user, ident_err = resolve_external_identity(eff_provider, external_user_id)
@@ -161,11 +170,19 @@ def _execute_incident_card_action(
             "incident_status": "",
         }
 
+    # P1-2 invariant: ALL card actions (including `ai_triage`, which persists AiDiagnosisRun & consumes LLM quota)
+    # require WorkspaceRole.MEMBER to stay consistent with Web/REST `POST /api/v1/aiops/runs/run/`.
     if not has_workspace_role(user, channel.workspace_id, WorkspaceRole.MEMBER):
         return {"ok": False, "status_text": "当前账号无该空间操作权限", "applied": False, "incident_status": ""}
 
+    from apps.incidents.commands import (
+        ack_incident,
+        reassign_incident,
+        resolve_incident,
+        snooze_incident,
+        update_incident_details,
+    )
     from apps.incidents.models import Incident, IncidentStatus
-    from apps.incidents.commands import ack_incident, resolve_incident
 
     incident = Incident.objects.filter(pk=int(raw_id), workspace_id=channel.workspace_id).first()
     if not incident:
@@ -220,6 +237,253 @@ def _execute_incident_card_action(
             "applied": True,
             "incident_id": updated.id,
             "incident_status": updated.status,
+        }
+    if action_name == "snooze":
+        if incident.status == IncidentStatus.RESOLVED:
+            return {
+                "ok": False,
+                "status_text": "该故障单已解决，无法暂缓通知",
+                "applied": False,
+                "incident_id": incident.id,
+                "incident_status": IncidentStatus.RESOLVED,
+            }
+        raw_mins = extra_parts[0] if extra_parts else "60"
+        if not raw_mins.isdigit() or not (1 <= int(raw_mins) <= 1440):
+            return {
+                "ok": False,
+                "status_text": "暂缓时长需为 1–1440 分钟内的整数",
+                "applied": False,
+                "incident_id": incident.id,
+                "incident_status": incident.status,
+            }
+        mins = int(raw_mins)
+        updated = snooze_incident(
+            incident,
+            actor=user,
+            minutes=mins,
+            comment=f"通过{source_label}暂缓 {mins} 分钟 ({external_user_id})",
+        )
+        return {
+            "ok": True,
+            "status_text": f"已由 {actor_label} 暂缓通知 {mins} 分钟",
+            "applied": True,
+            "incident_id": updated.id,
+            "incident_status": updated.status,
+        }
+    if action_name == "severity":
+        if incident.status == IncidentStatus.RESOLVED:
+            return {
+                "ok": False,
+                "status_text": "该故障单已解决，无法调整严重级别",
+                "applied": False,
+                "incident_id": incident.id,
+                "incident_status": IncidentStatus.RESOLVED,
+            }
+        target_sev = (extra_parts[0].upper() if extra_parts else "")
+        if target_sev not in ("P0", "P1", "P2", "P3", "P4"):
+            return {
+                "ok": False,
+                "status_text": f"无效的严重级别: {target_sev or '空'}",
+                "applied": False,
+                "incident_id": incident.id,
+                "incident_status": incident.status,
+            }
+        if incident.severity == target_sev:
+            return {
+                "ok": True,
+                "status_text": f"故障单当前已是 {target_sev}（幂等忽略）",
+                "applied": False,
+                "idempotent_replay": True,
+                "incident_id": incident.id,
+                "incident_status": incident.status,
+            }
+        updated = update_incident_details(incident, actor=user, severity=target_sev)
+        return {
+            "ok": True,
+            "status_text": f"已由 {actor_label} 调整级别为 {target_sev}",
+            "applied": True,
+            "incident_id": updated.id,
+            "incident_status": updated.status,
+        }
+    if action_name == "reassign":
+        if incident.status == IncidentStatus.RESOLVED:
+            return {
+                "ok": False,
+                "status_text": "该故障单已解决，无法转派",
+                "applied": False,
+                "incident_id": incident.id,
+                "incident_status": IncidentStatus.RESOLVED,
+            }
+        target_kind = extra_parts[0].lower() if len(extra_parts) >= 2 else ""
+        target_raw_id = extra_parts[1] if len(extra_parts) >= 2 else ""
+        if target_kind not in ("user", "team") or not target_raw_id.isdigit():
+            return {
+                "ok": False,
+                "status_text": "无效的转派目标参数",
+                "applied": False,
+                "incident_id": incident.id,
+                "incident_status": incident.status,
+            }
+        if target_kind == "user":
+            from django.contrib.auth import get_user_model
+
+            target_user = get_user_model().objects.filter(pk=int(target_raw_id), is_active=True).first()
+            if not target_user or not has_workspace_role(target_user, channel.workspace_id, WorkspaceRole.MEMBER):
+                return {
+                    "ok": False,
+                    "status_text": "目标处理人不存在、不属于当前协作空间或无故障处置权限（需 MEMBER 及以上）",
+                    "applied": False,
+                    "incident_id": incident.id,
+                    "incident_status": incident.status,
+                }
+            if incident.assignee_id == target_user.id:
+                target_label = getattr(target_user, "name", "") or target_user.username
+                return {
+                    "ok": True,
+                    "status_text": f"当前负责人已是 {target_label}（幂等忽略）",
+                    "applied": False,
+                    "idempotent_replay": True,
+                    "incident_id": incident.id,
+                    "incident_status": incident.status,
+                }
+            updated = reassign_incident(
+                incident,
+                actor=user,
+                assignee=target_user,
+                comment=f"通过{source_label}转派 ({external_user_id})",
+            )
+            target_label = getattr(target_user, "name", "") or target_user.username
+            return {
+                "ok": True,
+                "status_text": f"已由 {actor_label} 转派给 {target_label}",
+                "applied": True,
+                "incident_id": updated.id,
+                "incident_status": updated.status,
+            }
+        from apps.workspace.models import Team
+
+        target_team = Team.objects.filter(pk=int(target_raw_id), workspace_id=channel.workspace_id).first()
+        if not target_team:
+            return {
+                "ok": False,
+                "status_text": "目标团队不存在或不属于当前协作空间",
+                "applied": False,
+                "incident_id": incident.id,
+                "incident_status": incident.status,
+            }
+        if incident.team_id == target_team.id:
+            return {
+                "ok": True,
+                "status_text": f"当前负责团队已是「{target_team.name}」（幂等忽略）",
+                "applied": False,
+                "idempotent_replay": True,
+                "incident_id": incident.id,
+                "incident_status": incident.status,
+            }
+        updated = reassign_incident(
+            incident,
+            actor=user,
+            team=target_team,
+            comment=f"通过{source_label}转派至团队「{target_team.name}」({external_user_id})",
+        )
+        return {
+            "ok": True,
+            "status_text": f"已由 {actor_label} 转派给团队「{target_team.name}」",
+            "applied": True,
+            "incident_id": updated.id,
+            "incident_status": updated.status,
+        }
+    if action_name == "create_warroom":
+        if incident.status == IncidentStatus.RESOLVED:
+            return {
+                "ok": False,
+                "status_text": "该故障单已解决，无需拉起作战室",
+                "applied": False,
+                "incident_id": incident.id,
+                "incident_status": IncidentStatus.RESOLVED,
+            }
+        if plugin is None or not plugin.has_capability("warroom"):
+            return {
+                "ok": False,
+                "status_text": f"当前渠道「{channel.name}」不支持拉起作战室",
+                "applied": False,
+                "incident_id": incident.id,
+                "incident_status": incident.status,
+            }
+        from apps.incidents.warroom import create_incident_warroom
+
+        try:
+            wr, created = create_incident_warroom(incident, channel=channel, actor=user)
+        except ValueError as exc:
+            return {
+                "ok": False,
+                "status_text": str(exc),
+                "applied": False,
+                "incident_id": incident.id,
+                "incident_status": incident.status,
+            }
+        return {
+            "ok": True,
+            "status_text": (
+                f"已由 {actor_label} 拉起作战室「{wr.chat_name}」"
+                if created
+                else f"作战室「{wr.chat_name}」已存在（幂等复用）"
+            ),
+            "applied": bool(created),
+            "idempotent_replay": not created,
+            "incident_id": incident.id,
+            "incident_status": incident.status,
+            "warroom_id": wr.id,
+            "join_url": wr.join_url,
+        }
+    if action_name == "ai_triage":
+        from apps.aiops.engine import create_and_run_diagnosis
+        from apps.aiops.models import AiDiagnosisRun, AiRunStatus, AiTargetType, AiTriggerMode
+
+        in_flight = (
+            AiDiagnosisRun.objects.filter(
+                workspace_id=channel.workspace_id,
+                incident_id=incident.id,
+                status__in=(AiRunStatus.PENDING, AiRunStatus.RUNNING),
+            )
+            .order_by("-id")
+            .first()
+        )
+        if in_flight is not None:
+            return {
+                "ok": True,
+                "status_text": f"AI 只读研判正在进行中 (Run #{in_flight.id})，请稍候查看刷新结果",
+                "applied": False,
+                "idempotent_replay": True,
+                "incident_id": incident.id,
+                "incident_status": incident.status,
+                "ai_run_id": in_flight.id,
+            }
+        try:
+            run = create_and_run_diagnosis(
+                workspace_id=channel.workspace_id,
+                target_type=AiTargetType.INCIDENT,
+                incident=incident,
+                trigger_mode=AiTriggerMode.MANUAL,
+                trigger_source="im_card",
+                actor=user,
+                async_mode=True,
+            )
+        except ValueError as exc:
+            return {
+                "ok": False,
+                "status_text": str(exc),
+                "applied": False,
+                "incident_id": incident.id,
+                "incident_status": incident.status,
+            }
+        return {
+            "ok": True,
+            "status_text": f"已由 {actor_label} 触发只读 AI 研判 (Run #{run.id})",
+            "applied": True,
+            "incident_id": incident.id,
+            "incident_status": incident.status,
+            "ai_run_id": run.id,
         }
 
     return {
@@ -355,8 +619,37 @@ def execute_inbound_intent(
             "idempotent_replay": bool(action_res.get("idempotent_replay")),
             "incident_id": action_res.get("incident_id"),
             "incident_status": str(action_res.get("incident_status") or ""),
+            "warroom_id": action_res.get("warroom_id"),
+            "join_url": action_res.get("join_url") or "",
+            "ai_run_id": action_res.get("ai_run_id"),
             "http_status": 200,
         }
+
+    if intent.kind == "evidence_capture":
+        from apps.incidents.warroom_chatops import ingest_warroom_evidence
+
+        res = ingest_warroom_evidence(
+            channel_id=channel.id,
+            chat_id=intent.chat_id,
+            incident_id=intent.incident_id,
+            content=intent.text,
+            source_message_id=getattr(intent, "source_message_id", "") or "",
+            capture_target=getattr(intent, "capture_target", "timeline") or "timeline",
+            external_user_id=intent.external_user_id,
+            platform=plugin.platform_key(),
+            source_label=intent.source_label or plugin.manifest.name,
+        )
+        if not res.get("ok"):
+            _audit_inbound_denial(
+                channel_id=channel.id,
+                workspace_id=channel.workspace_id,
+                plugin_type=plugin.manifest.channel_type,
+                intent_kind="evidence_capture",
+                reason=str(res.get("reply") or ""),
+                incident_id=res.get("incident_id"),
+                caller_hint=intent.external_user_id,
+            )
+        return {**res, "http_status": 200}
 
     if intent.kind == "chatops_command":
         from apps.incidents.warroom import handle_warroom_chatops_command
