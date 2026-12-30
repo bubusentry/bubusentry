@@ -83,6 +83,37 @@ class WarRoomGroupResult:
 
 
 @dataclass
+class CardUpdateResult:
+    """Structured result returned by `plugin.update_incident_card(...)` (S19-01)."""
+
+    ok: bool = False
+    status: Literal["synced", "skipped", "failed", "expired"] = "skipped"
+    external_message_id: str = ""
+    reason: str = ""
+    raw_response: str = ""
+
+
+@dataclass
+class WarRoomMemberSyncResult:
+    """Structured result returned by `plugin.sync_warroom_members(...)` (S19-01)."""
+
+    ok: bool = False
+    status: Literal["synced", "skipped", "failed"] = "skipped"
+    added_count: int = 0
+    skipped_count: int = 0
+    reason: str = ""
+
+
+@dataclass
+class WarRoomLifecycleResult:
+    """Structured result returned by `rename_warroom_group` / `archive_warroom_group` (S19-01)."""
+
+    ok: bool = False
+    status: Literal["applied", "skipped", "failed"] = "skipped"
+    reason: str = ""
+
+
+@dataclass
 class CallbackActionIntent:
     """
     Platform-agnostic inbound HTTP callback intent returned by `plugin.parse_http_callback(...)`
@@ -247,6 +278,93 @@ class BaseChannelPlugin(ABC):
             join_url="",
             note=f"「{self.manifest.name}」未声明自动建群能力且未配置绑定群聊，已创建站内作战室并推送至渠道默认目标",
             remote_created=False,
+        )
+
+    def update_incident_card(
+        self,
+        channel,
+        config: dict[str, Any],
+        *,
+        receipt,
+        card_spec,
+    ) -> CardUpdateResult:
+        """Update a previously delivered interactive card in-place (requires `card_update` capability)."""
+        if not self.has_capability("card_update"):
+            return CardUpdateResult(
+                ok=False,
+                status="skipped",
+                external_message_id=str(getattr(receipt, "external_message_id", "") or ""),
+                reason=f"通知渠道「{self.manifest.name}」未声明卡片原地刷新能力 (card_update)。",
+            )
+        return CardUpdateResult(
+            ok=False,
+            status="skipped",
+            external_message_id=str(getattr(receipt, "external_message_id", "") or ""),
+            reason=f"通知渠道「{self.manifest.name}」尚未实现 update_incident_card。",
+        )
+
+    def sync_warroom_members(
+        self,
+        channel,
+        config: dict[str, Any],
+        *,
+        chat_id: str,
+        members: list[Any],
+    ) -> WarRoomMemberSyncResult:
+        """Add escalated/reassigned responders into an active War Room (requires `warroom_sync_members`)."""
+        if not self.has_capability("warroom_sync_members"):
+            return WarRoomMemberSyncResult(
+                ok=False,
+                status="skipped",
+                skipped_count=len(members or []),
+                reason=f"通知渠道「{self.manifest.name}」未声明作战室动态补拉成员能力 (warroom_sync_members)。",
+            )
+        return WarRoomMemberSyncResult(
+            ok=False,
+            status="skipped",
+            skipped_count=len(members or []),
+            reason=f"通知渠道「{self.manifest.name}」尚未实现 sync_warroom_members。",
+        )
+
+    def rename_warroom_group(
+        self,
+        channel,
+        config: dict[str, Any],
+        *,
+        chat_id: str,
+        new_name: str,
+    ) -> WarRoomLifecycleResult:
+        """Rename an active/resolved War Room group (requires `warroom_rename_group`)."""
+        if not self.has_capability("warroom_rename_group"):
+            return WarRoomLifecycleResult(
+                ok=False,
+                status="skipped",
+                reason=f"通知渠道「{self.manifest.name}」未声明作战室自动改名能力 (warroom_rename_group)。",
+            )
+        return WarRoomLifecycleResult(
+            ok=False,
+            status="skipped",
+            reason=f"通知渠道「{self.manifest.name}」尚未实现 rename_warroom_group。",
+        )
+
+    def archive_warroom_group(
+        self,
+        channel,
+        config: dict[str, Any],
+        *,
+        chat_id: str,
+    ) -> WarRoomLifecycleResult:
+        """Archive/close a War Room group after configured cool-down (requires `warroom_archive_group`)."""
+        if not self.has_capability("warroom_archive_group"):
+            return WarRoomLifecycleResult(
+                ok=False,
+                status="skipped",
+                reason=f"通知渠道「{self.manifest.name}」未声明作战室自动归档能力 (warroom_archive_group)。",
+            )
+        return WarRoomLifecycleResult(
+            ok=False,
+            status="skipped",
+            reason=f"通知渠道「{self.manifest.name}」尚未实现 archive_warroom_group。",
         )
 
     def build_delivery_snapshot(

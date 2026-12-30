@@ -867,3 +867,79 @@ class GatewayOutboundCommand(models.Model):
 
     def __str__(self) -> str:
         return f"GatewayCmd#{self.id} [ch={self.channel_id}, {self.status}]"
+
+
+class CardSyncStatus(models.TextChoices):
+    ACTIVE = "active", "活跃可刷新"
+    SYNCED = "synced", "已原地同步"
+    SKIPPED = "skipped", "已跳过"
+    FAILED = "failed", "刷新失败"
+    EXPIRED = "expired", "卡片已过更新窗"
+
+
+class IncidentMessageReceipt(models.Model):
+    """Tracks delivered IM interactive card message IDs for monotonic cross-entry in-place refresh (S19-01)."""
+
+    workspace = models.ForeignKey(
+        "workspace.Workspace",
+        on_delete=models.CASCADE,
+        related_name="incident_card_receipts",
+        verbose_name="所属空间",
+    )
+    incident = models.ForeignKey(
+        "incidents.Incident",
+        on_delete=models.CASCADE,
+        related_name="message_receipts",
+        verbose_name="关联故障单",
+    )
+    channel = models.ForeignKey(
+        NotificationChannel,
+        on_delete=models.CASCADE,
+        related_name="message_receipts",
+        verbose_name="通知渠道",
+    )
+    notification_log = models.ForeignKey(
+        NotificationLog,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="card_receipts",
+        verbose_name="首发投递日志",
+    )
+    platform = models.CharField(max_length=32, db_index=True, verbose_name="IM 平台标识")
+    target_kind = models.CharField(max_length=16, default="chat", verbose_name="目标类型 (chat/user/channel)")
+    chat_id = models.CharField(max_length=191, blank=True, default="", verbose_name="目标会话/群 ID")
+    recipient_external_id = models.CharField(max_length=191, blank=True, default="", verbose_name="外部接收人 ID")
+    external_message_id = models.CharField(max_length=191, db_index=True, verbose_name="平台消息/卡片回执 ID")
+    card_version = models.BigIntegerField(default=0, verbose_name="单调卡片版本号")
+    last_content_hash = models.CharField(max_length=64, blank=True, default="", verbose_name="最近同步内容摘要")
+    sync_status = models.CharField(
+        max_length=16,
+        choices=CardSyncStatus.choices,
+        default=CardSyncStatus.ACTIVE,
+        db_index=True,
+        verbose_name="卡片同步状态",
+    )
+    last_sync_error = models.TextField(blank=True, default="", verbose_name="最近跳过或失败原因")
+    meta = models.JSONField(default=dict, blank=True, verbose_name="非敏感平台扩展元数据")
+    last_synced_at = models.DateTimeField(null=True, blank=True, verbose_name="最近同步时间")
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        db_table = "notification_incident_card_receipts"
+        verbose_name = "故障交互卡片回执"
+        verbose_name_plural = verbose_name
+        constraints = [
+            models.UniqueConstraint(
+                fields=["channel", "external_message_id"],
+                name="uniq_card_receipt_ch_ext_msg",
+            ),
+        ]
+        indexes = [
+            models.Index(fields=["workspace", "incident", "sync_status"], name="idx_card_rcpt_ws_inc_st"),
+            models.Index(fields=["incident", "channel"], name="idx_card_rcpt_inc_ch"),
+        ]
+
+    def __str__(self) -> str:
+        return f"CardReceipt#{self.id} [inc={self.incident_id}, ch={self.channel_id}, {self.sync_status}]"
