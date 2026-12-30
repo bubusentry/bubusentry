@@ -134,6 +134,8 @@ def _sample_config_for_plugin(plugin: BaseChannelPlugin) -> dict:
         return {"app_id": "cli_1", "app_secret": "sec_1", "chat_id": "oc_1"}
     if ctype == NotificationChannelType.DINGTALK_STREAM:
         return {"client_id": "dt_1", "client_secret": "sec_1", "open_conversation_id": "cid_1"}
+    if ctype == NotificationChannelType.SLACK_APP:
+        return {"bot_token": "xoxb-v11-1", "channel_id": "C_V11_1"}
     if ctype == NotificationChannelType.EMAIL:
         return {"smtp_host": "smtp.example.invalid", "smtp_port": 465, "default_recipients": "ops@example.invalid"}
     if ctype in (NotificationChannelType.SMS, NotificationChannelType.VOICE_CALL):
@@ -169,6 +171,7 @@ def test_v11_01_shared_notification_plugin_receipt_evidence_contract(v11_env):
         NotificationChannelType.DINGTALK_STREAM,
         NotificationChannelType.FEISHU,
         NotificationChannelType.FEISHU_WS,
+        NotificationChannelType.SLACK_APP,
         NotificationChannelType.SMS,
         NotificationChannelType.VOICE_CALL,
     }
@@ -231,7 +234,7 @@ def test_v11_01_shared_notification_plugin_receipt_evidence_contract(v11_env):
                 # 3) Confirmed receipt with external ID -> SUCCESS + external_message_id
                 resp_confirmed = _mock_http_response(
                     200,
-                    '{"errcode":0,"code":0,"ok":true,"msgid":"ext-ok-1","processQueryKey":"ext-ok-1","data":{"message_id":"ext-ok-1"}}',
+                    '{"errcode":0,"code":0,"ok":true,"ts":"ext-ok-1","msgid":"ext-ok-1","processQueryKey":"ext-ok-1","data":{"message_id":"ext-ok-1"}}',
                 )
                 with patch("requests.request", return_value=resp_confirmed), patch("requests.post", return_value=resp_confirmed):
                     log_ok = dispatch_channel_notification(ch, ctx, recipients=[], incident=inc, schedule_retry=False)

@@ -462,7 +462,9 @@
 - **S19-05 · 钉钉 Stream 插件全能力打通（`dingtalk_stream` 先拆后堆 + 可选场景群模板 ID 配置化建群/拉人）✅ 已完成**
   - 先拆后堆：拆出 `dingtalk_card.py` 与 `dingtalk_chat.py`，`dingtalk_stream.py` 由 989 行压至 **710 行**（全模块 ≤ 800 行，纳入 Gate 10 永久守卫）。
   - 全能力打通：消费 `IncidentCardSpec` 构建互动卡片 `cardParamMap`（严格 `String` 映射、向后兼容全部存量变量、转派候选人仅限当前空间 `MEMBER+`）与 ActionCard 兜底（重试内容 100% 保真）；实装 `card_update`（`PUT /v1.0/card/instances`，ActionCard 无 `out_track_id` 显式 `skipped`，404 标 `expired` 止损）、场景群 4 项生命周期（`create` 依赖用户可选 `scene_group_template_id`、`member/add` 只增不踢、`update` 改名 ≤ 30 字符、`disband` 归档解散）；升级 Stream 回调支持全动作刷新与群聊显式收录，补齐中英文插件元数据。
-- **S19-06 · 新增原生 Slack 双向交互与作战室插件（`slack_app` + `slack_blocks.py`，Socket Mode/HTTP 双模 + 双语元数据）📋 待开工**
+- **S19-06 · 新增原生 Slack 双向交互与作战室插件（`slack_app` + `slack_blocks` + `slack_api`，Socket Mode/HTTP 双模 + 双语元数据）✅ 已完成**
+  - 首日模块化（守 Gate 10 / 铁律 11 零侵入）：新增 `slack_blocks.py`、`slack_api.py`、`slack_app.py`（全部 ≤ 600 行，纳入 Gate 10 永久守卫），零新增第三方 SDK 依赖、零数据库迁移、零修改业务分发与作战室引擎。
+  - 全能力打通：消费 `IncidentCardSpec` 渲染 Block Kit（动作按钮 + `static_select` 暂缓/改级/转派下拉，严格限定当前空间 `MEMBER+`）并保重试内容保真；实装 `chat.update` 原地刷卡（消息/频道删档 `expired` 止损）、`conversations.create/invite/rename/archive` 作战频道全生命周期（支持公开/私有配置与频道名合规清洗）、Socket Mode (`apps.connections.open`) 与 HTTP 回调（`X-Slack-Signature` + ±5min 防重放 + `url_verification`）双模共存，以及 `reaction_added`（默认 `pushpin`，置空可停用）与显式指令收录；补齐中英文插件元数据并自动纳入全插件契约测试。
 - **S19-07 · 前端配置化收口、作战室同步状态可见性与全矩阵验收 📋 待开工**
 
 ---
