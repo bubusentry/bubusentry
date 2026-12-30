@@ -200,6 +200,43 @@ export default {
 						},
 					},
 				},
+				slack_app: {
+					name: 'Slack Bidirectional App (Block Kit + Socket/HTTP)',
+					badge: 'Block Kit + Socket/HTTP',
+					callbackLabel: 'Slack Callback URL',
+					description: 'Native Slack App plugin supporting Block Kit interactive cards with in-place refresh, War Room channel create/invite/rename/archive, reaction capture, and Socket Mode / HTTP callbacks.',
+					fields: {
+						bot_token: {
+							label: 'Bot User OAuth Token',
+							placeholder: 'xoxb-xxxxxxxxxxxx',
+						},
+						app_token: {
+							label: 'App-Level Token (Optional for Socket Mode)',
+							placeholder: 'xapp-1-xxxxxxxxxxxx',
+							help: 'When configured, run_im_gateway automatically opens a Slack Socket Mode WebSocket connection (no public domain required).',
+						},
+						signing_secret: {
+							label: 'Signing Secret (Optional for HTTP Callbacks)',
+						},
+						channel_id: {
+							label: 'Default Channel ID (Optional)',
+							placeholder: 'C0123456789',
+							help: 'Leave blank to send DMs automatically via conversations.open using bound Slack User IDs.',
+						},
+						warroom_is_private: {
+							label: 'Create War Room Channels as Private',
+						},
+						capture_emoji_types: {
+							label: 'Timeline Capture Emoji Types (Optional)',
+							placeholder: 'pushpin,memo',
+							help: 'Comma-separated Slack reaction emoji names (default pushpin) that capture a War Room message into the incident timeline; leave blank to disable.',
+						},
+						api_base: {
+							label: 'Slack API Base URL',
+							placeholder: 'https://slack.com/api',
+						},
+					},
+				},
 				wecom_app: {
 					name: 'WeCom Enterprise App (DM & Interactive Cards)',
 					badge: 'App & Callback',

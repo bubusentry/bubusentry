@@ -671,6 +671,8 @@ def _sample_config_for_plugin(channel_type: str, plugin) -> tuple[dict[str, Any]
             cfg[field.key] = "chat_alpha"
         elif field.key == "chat_id":
             cfg[field.key] = "oc_alpha"
+        elif field.key == "channel_id":
+            cfg[field.key] = "C_ALPHA_01"
         elif field.key == "open_conversation_id":
             cfg[field.key] = "cid_alpha"
         elif field.key == "default_chat_id":
@@ -688,6 +690,7 @@ def _sample_config_for_plugin(channel_type: str, plugin) -> tuple[dict[str, Any]
         ("fallback_mobiles", "13900139999"),
         ("chatid", "chat_beta_mutated"),
         ("chat_id", "oc_beta_mutated"),
+        ("channel_id", "C_BETA_MUTATED"),
         ("open_conversation_id", "cid_beta_mutated"),
         ("default_chat_id", "mock_chat_beta_mutated"),
     ):
@@ -794,6 +797,8 @@ def test_universal_plugin_contract_suite_and_mock_im_zero_invasive_extensibility
                     obs_target = str(body_json["touser"])
                 elif isinstance(body_json, dict) and body_json.get("chat_id"):
                     obs_target = str(body_json["chat_id"])
+                elif isinstance(body_json, dict) and body_json.get("channel"):
+                    obs_target = str(body_json["channel"])
                 elif isinstance(body_json, dict) and body_json.get("mobiles"):
                     obs_target = ",".join(body_json["mobiles"])
                 elif isinstance(body_json, dict) and body_json.get("mobile"):
@@ -2625,9 +2630,56 @@ def test_codex_r3_capability_driven_http_callback_contract_all_registered(s171_e
             "member_ctx": contextlib.nullcontext(),
         }
 
+    def _slack_sample_builder(plugin, inc):
+        import time as _time
+        from urllib.parse import urlencode as _urlencode
+
+        ch = NotificationChannel.objects.create(
+            workspace=ws,
+            name="cb-slack",
+            channel_type=plugin.manifest.channel_type,
+            config={"bot_token": "xoxb-cb-tok", "signing_secret": "slack_cb_sec", "channel_id": "C_CB_1"},
+            is_active=True,
+        )
+        UserExternalIdentity.objects.update_or_create(user=viewer, provider="slack", defaults={"external_user_id": "U_CB_V"})
+        UserExternalIdentity.objects.update_or_create(user=member, provider="slack", defaults={"external_user_id": "U_CB_M"})
+        url = f"/api/v1/callbacks/{plugin.manifest.callback_slug}/{ch.id}/"
+        ts_now = str(int(_time.time()))
+
+        def _make_signed(uid: str):
+            raw = _urlencode(
+                {
+                    "payload": json.dumps(
+                        {
+                            "type": "block_actions",
+                            "user": {"id": uid},
+                            "channel": {"id": "C_CB_1"},
+                            "message": {"ts": "1700000000.000100"},
+                            "actions": [{"type": "button", "value": f"ack:{inc.id}"}],
+                        }
+                    )
+                }
+            ).encode("utf-8")
+            sig = "v0=" + hmac.new(b"slack_cb_sec", f"v0:{ts_now}:".encode("utf-8") + raw, hashlib.sha256).hexdigest()
+            return raw, sig
+
+        raw_v, sig_v = _make_signed("U_CB_V")
+        raw_m, sig_m = _make_signed("U_CB_M")
+        from unittest.mock import MagicMock as _MagicMock
+
+        ok_upd = _MagicMock(status_code=200, content=b'{"ok":true}', text='{"ok":true}')
+        ok_upd.json.return_value = {"ok": True}
+        return {
+            "bad_sig": lambda: pub.post(url, data=raw_v, content_type="application/x-www-form-urlencoded", HTTP_X_SLACK_REQUEST_TIMESTAMP=ts_now, HTTP_X_SLACK_SIGNATURE="v0=bad"),
+            "viewer": lambda: pub.post(url, data=raw_v, content_type="application/x-www-form-urlencoded", HTTP_X_SLACK_REQUEST_TIMESTAMP=ts_now, HTTP_X_SLACK_SIGNATURE=sig_v),
+            "member": lambda: pub.post(url, data=raw_m, content_type="application/x-www-form-urlencoded", HTTP_X_SLACK_REQUEST_TIMESTAMP=ts_now, HTTP_X_SLACK_SIGNATURE=sig_m),
+            "member_ctx": patch("apps.notifications.plugins.slack_app.requests.post", return_value=ok_upd),
+        }
+
     protocol_sample_builders = {
         NotificationChannelType.VOICE_CALL: _voice_sample_builder,
         NotificationChannelType.WECOM_APP: _wecom_sample_builder,
+        NotificationChannelType.SLACK_APP: _slack_sample_builder,
         "contract_cb_im": _contract_cb_sample_builder,
     }
 
@@ -2635,7 +2687,7 @@ def test_codex_r3_capability_driven_http_callback_contract_all_registered(s171_e
     try:
         cb_plugins = channel_plugin_registry.plugins_with_capability("http_callback")
         covered_types = {p.manifest.channel_type for p in cb_plugins}
-        assert {"wecom_app", "voice_call", "contract_cb_im"}.issubset(covered_types)
+        assert {"wecom_app", "voice_call", "slack_app", "contract_cb_im"}.issubset(covered_types)
 
         # Shared assertion loop: ZERO vendor branching!
         for plugin in cb_plugins:

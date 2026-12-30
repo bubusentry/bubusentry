@@ -200,6 +200,43 @@ export default {
 						},
 					},
 				},
+				slack_app: {
+					name: 'Slack 双向协同应用（Block Kit + Socket/HTTP）',
+					badge: 'Block Kit + Socket/HTTP',
+					callbackLabel: 'Slack 回调 URL',
+					description: '原生 Slack App 插件，支持 Block Kit 富交互卡片原地刷新、专属作战频道自动创建/补拉/改名/归档、表情收录及 Socket Mode / HTTP 双模回调。',
+					fields: {
+						bot_token: {
+							label: 'Bot User OAuth Token',
+							placeholder: 'xoxb-xxxxxxxxxxxx',
+						},
+						app_token: {
+							label: 'App-Level Token（Socket Mode 可选）',
+							placeholder: 'xapp-1-xxxxxxxxxxxx',
+							help: '配置后由 run_im_gateway 自动建立 Slack Socket Mode 长连接（免公网域名）。',
+						},
+						signing_secret: {
+							label: 'Signing Secret（HTTP 回调验签可选）',
+						},
+						channel_id: {
+							label: '默认通知频道 Channel ID（可选）',
+							placeholder: 'C0123456789',
+							help: '留空时单聊将自动按值班人绑定的 Slack User ID 经 conversations.open 发起私聊推送。',
+						},
+						warroom_is_private: {
+							label: '自动创建的作战频道设为私有频道',
+						},
+						capture_emoji_types: {
+							label: '收录时间线触发表情（可选）',
+							placeholder: 'pushpin,memo',
+							help: '在作战频道对关键消息添加对应 Slack 表情（默认 pushpin）即可收录进故障时间线，逗号分隔，置空停用。',
+						},
+						api_base: {
+							label: 'Slack API 基地址',
+							placeholder: 'https://slack.com/api',
+						},
+					},
+				},
 				wecom_app: {
 					name: '企业微信自建应用（个人与交互卡片）',
 					badge: '应用与回调',

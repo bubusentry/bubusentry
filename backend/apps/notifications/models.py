@@ -17,6 +17,7 @@ class NotificationChannelType(models.TextChoices):
     DINGTALK_STREAM = "dingtalk_stream", "钉钉 Stream 长连接机器人（双向卡片）"
     FEISHU = "feishu", "飞书群机器人"
     FEISHU_WS = "feishu_ws", "飞书长连接机器人（WebSocket 双向卡片）"
+    SLACK_APP = "slack_app", "Slack 双向协同应用（Block Kit + Socket/HTTP）"
     SMS = "sms", "短信强叫醒（阿里云/腾讯云/HTTP）"
     VOICE_CALL = "voice_call", "语音电话外呼（阿里云/腾讯云/HTTP）"
     EMAIL = "email", "SMTP 邮件"

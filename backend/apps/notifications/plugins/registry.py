@@ -15,6 +15,7 @@ from typing import Any
 from .base import BaseChannelPlugin, BaseLongConnectionPlugin
 from .dingtalk_stream import DingTalkStreamPlugin
 from .feishu_ws import FeishuWsPlugin
+from .slack_app import SlackAppPlugin
 from .stateless import (
     DingTalkBotPlugin,
     EmailPlugin,
@@ -57,6 +58,7 @@ class ChannelPluginRegistry:
             WeComAIBotPlugin(),
             FeishuWsPlugin(),
             DingTalkStreamPlugin(),
+            SlackAppPlugin(),
             WeComAppPlugin(),
             DingTalkBotPlugin(),
             FeishuBotPlugin(),
