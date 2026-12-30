@@ -129,7 +129,19 @@ def get_dingtalk_access_token(
     *,
     post_fn: Callable[..., Any] | None = None,
 ) -> tuple[str, str]:
+    import hashlib
+    from django.core.cache import cache
+
     base = (api_base or DEFAULT_DINGTALK_API_BASE).strip().rstrip("/")
+    use_cache = post_fn is None
+    cache_key = ""
+    if use_cache and client_id and client_secret:
+        sig = hashlib.sha256(f"{base}|{client_id}|{client_secret}".encode("utf-8")).hexdigest()[:24]
+        cache_key = f"dingtalk_access_token:{sig}"
+        cached = cache.get(cache_key)
+        if cached:
+            return str(cached), ""
+
     do_post = post_fn or requests.post
     try:
         resp = do_post(
@@ -139,7 +151,14 @@ def get_dingtalk_access_token(
         )
         data = _safe_resp_json(resp) or {}
         if resp.status_code == 200 and data.get("accessToken"):
-            return str(data["accessToken"]), ""
+            token = str(data["accessToken"])
+            if cache_key:
+                try:
+                    expire_in = int(data.get("expireIn") or data.get("expires_in") or 7200)
+                except (TypeError, ValueError):
+                    expire_in = 7200
+                cache.set(cache_key, token, timeout=max(300, expire_in - 200))
+            return token, ""
         msg = sanitize_secret_text(
             data.get("message") or (resp.text or "")[:200],
             max_len=250,
@@ -279,11 +298,22 @@ def build_dingtalk_card_param_map_from_spec(
         "resolve_action": allowed_by_type["resolve"].key if can_resolve else (f"resolve:{inc_id}" if inc_id > 0 else ""),
         "create_warroom_action": allowed_by_type["create_warroom"].key if can_warroom else "",
         "ai_triage_action": allowed_by_type["ai_triage"].key if can_ai else "",
-        "snooze_options_json": json.dumps(snooze_opts, ensure_ascii=False)[:900],
-        "severity_options_json": json.dumps(sev_opts, ensure_ascii=False)[:900],
-        "reassign_options_json": json.dumps(reassign_opts, ensure_ascii=False)[:900],
+        "snooze_options_json": _dump_options_json_within_budget(snooze_opts, max_chars=900),
+        "severity_options_json": _dump_options_json_within_budget(sev_opts, max_chars=900),
+        "reassign_options_json": _dump_options_json_within_budget(reassign_opts, max_chars=900),
     }
     return {k: str(v) for k, v in param_map.items()}
+
+
+def _dump_options_json_within_budget(items: list[dict[str, str]], *, max_chars: int = 900) -> str:
+    """Serialize option dicts into guaranteed-valid JSON within `max_chars` (never mid-JSON truncation, S19-R12)."""
+    kept: list[dict[str, str]] = []
+    for item in items:
+        candidate = json.dumps([*kept, item], ensure_ascii=False)
+        if len(candidate) > max_chars:
+            break
+        kept.append(item)
+    return json.dumps(kept, ensure_ascii=False)
 
 
 def _build_dingtalk_message_parts(

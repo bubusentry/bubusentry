@@ -837,14 +837,20 @@ def complete_outbound_command(
     recipient: str = "",
     response_body: str = "",
     error: str = "",
+    ambiguous: bool = False,
+    extra_secrets: list[str] | None = None,
 ) -> None:
     from apps.common.secrets import sanitize_secret_text
+
+    safe_err = sanitize_secret_text(error, max_len=950, extra_secrets=extra_secrets)
+    if not success and ambiguous and not safe_err.startswith("[ambiguous_in_flight]"):
+        safe_err = f"[ambiguous_in_flight] {safe_err}".strip()
 
     with sqlite_write_lock():
         GatewayOutboundCommand.objects.filter(pk=command_id).update(
             status=GatewayCommandStatus.SUCCEEDED if success else GatewayCommandStatus.FAILED,
             recipient=recipient[:255],
-            response_body=sanitize_secret_text(response_body, max_len=2000),
-            error=sanitize_secret_text(error, max_len=1000),
+            response_body=sanitize_secret_text(response_body, max_len=2000, extra_secrets=extra_secrets),
+            error=safe_err[:1000],
             completed_at=timezone.now(),
         )

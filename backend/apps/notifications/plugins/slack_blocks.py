@@ -7,10 +7,10 @@ retry content fidelity) to produce rich Slack Block Kit interactive cards with b
 """
 from __future__ import annotations
 
+import hashlib
 import json
 import logging
 import re
-import uuid
 from typing import Any
 
 from application.url_utils import build_web_url
@@ -50,22 +50,46 @@ def _format_duration_short(seconds: int | None) -> str:
     return f"{hours}h {rem_m}m" if rem_m else f"{hours}h"
 
 
+_RESOLVED_PREFIX_RE = re.compile(
+    r"^\s*(?:[\[\(【（]?\s*(?:已解决|已恢复|已关闭|resolved|done|closed)\s*[\]\)】）]?[\s:：\-_]*)+",
+    re.IGNORECASE,
+)
+
+
+def _is_valid_slack_http_url(url: str) -> bool:
+    u = str(url or "").strip().lower()
+    return u.startswith("http://") or u.startswith("https://")
+
+
 def sanitize_slack_channel_name(raw_name: str, *, suffix: str = "") -> str:
     """
-    Convert an arbitrary incident/warroom title into a valid Slack channel name:
-    lowercase ASCII letters, digits, hyphens, <= 80 chars, unique-safe prefix `inc-`.
+    Convert an arbitrary incident/warroom title into a deterministic valid Slack channel name:
+    lowercase ASCII letters, digits, hyphens, <= 80 chars, unique-safe prefix `inc-` (or
+    `resolved-` when a resolved prefix is present, S19-R10).
     """
-    ascii_slug = re.sub(r"[^a-z0-9-]+", "-", (raw_name or "").lower()).strip("-")
+    text = str(raw_name or "").strip()
+    is_resolved_prefixed = bool(_RESOLVED_PREFIX_RE.match(text))
+    core_text = _RESOLVED_PREFIX_RE.sub("", text).strip() if is_resolved_prefixed else text
+
+    ascii_slug = re.sub(r"[^a-z0-9-]+", "-", core_text.lower()).strip("-")
     ascii_slug = re.sub(r"-{2,}", "-", ascii_slug)
     if not ascii_slug:
-        ascii_slug = f"warroom-{uuid.uuid4().hex[:6]}"
-    if not ascii_slug.startswith("inc-"):
+        stable_seed = core_text or text or "warroom"
+        short_hash = hashlib.sha256(stable_seed.encode("utf-8")).hexdigest()[:8]
+        ascii_slug = f"warroom-{short_hash}"
+
+    if is_resolved_prefixed:
+        if not ascii_slug.startswith("resolved-"):
+            ascii_slug = f"resolved-{ascii_slug}"
+    elif not ascii_slug.startswith("inc-"):
         ascii_slug = f"inc-{ascii_slug}"
+
     if suffix:
         clean_suffix = re.sub(r"[^a-z0-9-]+", "", suffix.lower())[:12]
         if clean_suffix and not ascii_slug.endswith(clean_suffix):
             ascii_slug = f"{ascii_slug[: 79 - len(clean_suffix)].rstrip('-')}-{clean_suffix}"
-    return ascii_slug[:80].rstrip("-") or f"inc-{uuid.uuid4().hex[:6]}"
+    fallback_hash = hashlib.sha256((text or "warroom").encode("utf-8")).hexdigest()[:8]
+    return ascii_slug[:80].rstrip("-") or f"inc-{fallback_hash}"
 
 
 def build_slack_blocks_from_spec(
@@ -203,14 +227,15 @@ def build_slack_blocks_from_spec(
     detail_url = spec.detail_url or build_web_url(f"/bubusentry/incidents?incident_id={spec.incident_id}")
     cta_url = (spec.postmortem_url or detail_url) if is_resolved else detail_url
     cta_label = "View Postmortem" if is_resolved else "View Details"
-    button_elements.append(
-        {
-            "type": "button",
-            "action_id": f"bubu_link_{spec.incident_id}",
-            "text": {"type": "plain_text", "text": cta_label, "emoji": True},
-            "url": cta_url,
-        }
-    )
+    if _is_valid_slack_http_url(cta_url):
+        button_elements.append(
+            {
+                "type": "button",
+                "action_id": f"bubu_link_{spec.incident_id}",
+                "text": {"type": "plain_text", "text": cta_label, "emoji": True},
+                "url": cta_url,
+            }
+        )
 
     if button_elements:
         blocks.append({"type": "actions", "block_id": f"bubu_btns_{spec.incident_id}", "elements": button_elements[:5]})
@@ -253,20 +278,23 @@ def build_slack_message_from_context(
         if (template_override or "").strip() and isinstance(context, dict)
         else f"*[{sev}] {title}*\nIncident: `{inc.get('incident_no', '-')}` | Assignee: {(context or {}).get('assignee_name', 'Unassigned')}"
     )
-    blocks = [
+    blocks: list[dict[str, Any]] = [
         {"type": "section", "text": {"type": "mrkdwn", "text": body_md[:2900]}},
-        {
-            "type": "actions",
-            "elements": [
-                {
-                    "type": "button",
-                    "action_id": "bubu_link_0",
-                    "text": {"type": "plain_text", "text": "View Details"},
-                    "url": detail_url,
-                }
-            ],
-        },
     ]
+    if _is_valid_slack_http_url(detail_url):
+        blocks.append(
+            {
+                "type": "actions",
+                "elements": [
+                    {
+                        "type": "button",
+                        "action_id": "bubu_link_0",
+                        "text": {"type": "plain_text", "text": "View Details"},
+                        "url": detail_url,
+                    }
+                ],
+            }
+        )
     return f"[{sev}] {title}"[:300], blocks
 
 

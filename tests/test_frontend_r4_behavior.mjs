@@ -6777,6 +6777,25 @@ async function testSprint1907PolicyUiAndCardReceipts() {
 		assert.ok(!/[\u4e00-\u9fff]/.test(src), `${label} must not contain hardcoded Chinese`);
 		assert.ok(!/\bisEn\s*\?/.test(src), `${label} must not contain isEn ternary branches`);
 	}
+
+	// S19-R15 & P3 hardening guards: omit disabled empty prefix, 60s sync timeout, warning on all-failed sync
+	assert.ok(
+		imPolicySrc.includes('delete warroomPatch.resolved_name_prefix'),
+		'WorkspaceImCollabPolicyCard must omit empty resolved_name_prefix when rename_on_resolve is disabled'
+	);
+	const incApiSrc = fs.readFileSync(path.join(repoRoot, 'web/src/api/bubusentry/incident.ts'), 'utf8');
+	assert.ok(
+		incApiSrc.includes('/warroom/sync-cards/`, {}, { timeout: 60000 }'),
+		'syncWarRoomCards must explicitly set 60000ms timeout'
+	);
+	const useWrSrc = fs.readFileSync(
+		path.join(repoRoot, 'web/src/views/bubusentry/incidents/useIncidentWarroom.ts'),
+		'utf8'
+	);
+	assert.ok(
+		useWrSrc.includes('(s.failed || 0) > 0 && (s.synced || 0) === 0') && useWrSrc.includes('ElMessage.warning'),
+		'handleSyncWarRoomCards must show warning toast when all refreshed cards failed'
+	);
 }
 
 await testSprint1907PolicyUiAndCardReceipts();

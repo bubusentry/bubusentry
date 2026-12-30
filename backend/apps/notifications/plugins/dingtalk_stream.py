@@ -16,10 +16,13 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import time
 from typing import Any
 
 import requests
 from django.core.cache import cache
+
+from apps.common.secrets import sanitize_secret_text
 
 from apps.notifications.models import (
     GatewayConnectionStatus,
@@ -627,7 +630,9 @@ class DingTalkStreamPlugin(BaseLongConnectionPlugin):
 
         import websockets
 
+        extra_secrets = self.sensitive_values_from_config(config)
         while not stop_event.is_set():
+            ticket = ""
             await asyncio.to_thread(
                 update_gateway_state,
                 channel_id,
@@ -658,6 +663,7 @@ class DingTalkStreamPlugin(BaseLongConnectionPlugin):
 
                 ws_url = f"{endpoint}?ticket={ticket}"
                 async with websockets.connect(ws_url, ping_interval=30, ping_timeout=15) as ws:
+                    last_hb_ts = time.monotonic()
                     await asyncio.to_thread(
                         update_gateway_state,
                         channel_id,
@@ -666,9 +672,24 @@ class DingTalkStreamPlugin(BaseLongConnectionPlugin):
                         last_error="",
                     )
                     while not stop_event.is_set():
+                        now_mono = time.monotonic()
+                        if now_mono - last_hb_ts >= 30.0:
+                            await asyncio.to_thread(
+                                update_gateway_state,
+                                channel_id,
+                                status=GatewayConnectionStatus.CONNECTED,
+                                heartbeat=True,
+                                last_error="",
+                            )
+                            last_hb_ts = now_mono
                         try:
                             raw = await asyncio.wait_for(ws.recv(), timeout=1.0)
+                        except asyncio.TimeoutError:
+                            continue
+                        try:
                             frame = json.loads(raw)
+                            if not isinstance(frame, dict):
+                                continue
                             f_type = frame.get("type")
                             msg_id = (frame.get("headers") or {}).get("messageId", "")
                             if f_type == "SYSTEM":
@@ -679,6 +700,15 @@ class DingTalkStreamPlugin(BaseLongConnectionPlugin):
                                     "data": frame.get("data") or "{}",
                                 }
                                 await ws.send(json.dumps(ack))
+                                if time.monotonic() - last_hb_ts >= 15.0:
+                                    await asyncio.to_thread(
+                                        update_gateway_state,
+                                        channel_id,
+                                        status=GatewayConnectionStatus.CONNECTED,
+                                        heartbeat=True,
+                                        last_error="",
+                                    )
+                                    last_hb_ts = time.monotonic()
                             else:
                                 handled_res = await asyncio.to_thread(self.handle_stream_frame, channel_id, frame)
                                 if msg_id:
@@ -694,15 +724,20 @@ class DingTalkStreamPlugin(BaseLongConnectionPlugin):
                                         "data": json.dumps(ack_payload, ensure_ascii=False),
                                     }
                                     await ws.send(json.dumps(ack))
-                        except asyncio.TimeoutError:
-                            pass
+                        except Exception as frame_exc:
+                            logger.warning(
+                                "[DingTalkStream ch=%s] Ignored malformed/failed stream frame: %s",
+                                channel_id,
+                                sanitize_secret_text(frame_exc, max_len=300, extra_secrets=[*extra_secrets, ticket]),
+                            )
             except Exception as exc:
-                logger.warning("DingTalk Stream error (channel=%s): %s", channel_id, exc)
+                safe_err = sanitize_secret_text(exc, max_len=500, extra_secrets=[*extra_secrets, ticket])
+                logger.warning("DingTalk Stream error (channel=%s): %s", channel_id, safe_err)
                 await asyncio.to_thread(
                     update_gateway_state,
                     channel_id,
                     status=GatewayConnectionStatus.RECONNECTING,
-                    last_error=str(exc)[:500],
+                    last_error=safe_err,
                 )
                 try:
                     await asyncio.wait_for(stop_event.wait(), timeout=5.0)

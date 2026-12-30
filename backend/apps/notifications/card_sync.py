@@ -378,6 +378,58 @@ def sync_incident_cards_impl(
     return summary
 
 
+def mark_incident_card_receipt_synced(
+    *,
+    channel_id: int,
+    incident_id: int,
+    content_hash: str,
+    external_message_id: str = "",
+    task_id: str = "",
+) -> int:
+    """
+    Record an inline callback card refresh on matching `IncidentMessageReceipt` rows (S19-R05)
+    WITHOUT consuming single-use initial delivery tokens (e.g. WeCom `response_code`).
+    """
+    if not (channel_id and incident_id and content_hash):
+        return 0
+    now = timezone.now()
+    eff_version = next_monotonic_card_version()
+    updated = 0
+    with transaction.atomic():
+        qs = IncidentMessageReceipt.objects.select_for_update().filter(
+            channel_id=channel_id,
+            incident_id=incident_id,
+            sync_status__in=_SYNCABLE_STATUSES,
+        )
+        if external_message_id:
+            qs = qs.filter(external_message_id=external_message_id)
+        rows = list(qs)
+        if task_id and not external_message_id:
+            matched = [r for r in rows if isinstance(r.meta, dict) and str(r.meta.get("task_id") or "") == task_id]
+            if matched:
+                rows = matched
+        for locked in rows:
+            if _is_stale_version(locked, eff_version):
+                continue
+            locked.card_version = eff_version
+            locked.last_content_hash = content_hash[:64]
+            locked.last_synced_at = now
+            locked.last_sync_error = ""
+            locked.sync_status = CardSyncStatus.SYNCED
+            locked.save(
+                update_fields=[
+                    "card_version",
+                    "last_content_hash",
+                    "last_synced_at",
+                    "last_sync_error",
+                    "sync_status",
+                    "updated_at",
+                ]
+            )
+            updated += 1
+    return updated
+
+
 def serialize_incident_card_receipts(
     incident_id: int,
     *,

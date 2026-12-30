@@ -42,6 +42,7 @@ from .inbound import (
     update_gateway_state,
 )
 from .wecom_aibot_inbound import (
+    build_wecom_aibot_failed_outbox_result,
     handle_wecom_aibot_event_callback,
     handle_wecom_aibot_msg_callback,
 )
@@ -354,14 +355,11 @@ class WeComAIBotPlugin(BaseLongConnectionPlugin):
                     evidence={"source": "wecom_aibot_gateway_ack", "errcode": 0},
                 )
             if cmd.status == GatewayCommandStatus.FAILED:
-                return NotificationResult(
-                    success=False,
+                return build_wecom_aibot_failed_outbox_result(
                     recipient=recipient,
-                    payload=frame,
+                    frame=frame,
                     response_body=cmd.response_body,
-                    error=cmd.error or "长连接网关发送失败",
-                    delivery_status="failed",
-                    evidence={"source": "wecom_aibot_gateway_rejected"},
+                    raw_error=str(cmd.error or ""),
                 )
             time.sleep(0.15)
 
@@ -580,13 +578,16 @@ class WeComAIBotPlugin(BaseLongConnectionPlugin):
             except asyncio.CancelledError:
                 break
             except Exception as exc:
-                logger.warning("[WeComAIBot ch=%s] Connection lost: %s", channel_id, exc)
+                from apps.common.secrets import sanitize_secret_text
+
+                safe_err = sanitize_secret_text(exc, max_len=500, extra_secrets=[secret, bot_id])
+                logger.warning("[WeComAIBot ch=%s] Connection lost: %s", channel_id, safe_err)
                 if not stop_event.is_set():
                     await asyncio.to_thread(
                         update_gateway_state,
                         channel_id,
                         status=GatewayConnectionStatus.RECONNECTING,
-                        last_error=str(exc),
+                        last_error=safe_err,
                     )
                     await self._sleep_or_stop(stop_event, backoff)
                     backoff = min(backoff * 2.0, 60.0)
@@ -618,9 +619,17 @@ class WeComAIBotPlugin(BaseLongConnectionPlugin):
         req_id = frame["headers"]["req_id"]
         fut = asyncio.get_running_loop().create_future()
         pending_futures[req_id] = fut
+        sent = False
         try:
             await ws.send(json.dumps(frame, ensure_ascii=False))
+            sent = True
             return await asyncio.wait_for(fut, timeout=timeout)
+        except Exception as exc:
+            if sent:
+                err = TimeoutError(f"帧已发出但等待企微网关回执超时或断连（结果未知）: {exc or type(exc).__name__}")
+                setattr(err, "_in_flight_ambiguous", True)
+                raise err from exc
+            raise
         finally:
             pending_futures.pop(req_id, None)
 
@@ -686,6 +695,7 @@ class WeComAIBotPlugin(BaseLongConnectionPlugin):
                         success=False,
                         recipient=cmd.recipient,
                         error=str(exc),
+                        ambiguous=bool(getattr(exc, "_in_flight_ambiguous", False)),
                     )
             await self._sleep_or_stop(stop_event, OUTBOX_POLL_INTERVAL_SECONDS)
 

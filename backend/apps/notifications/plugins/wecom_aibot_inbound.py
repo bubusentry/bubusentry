@@ -71,7 +71,7 @@ def build_wecom_aibot_callback_card(
             {"text": "标记解决", "style": 2, "key": f"resolve:{inc_id}"},
         ]
         if inc_id
-        else [{"text": "查看详情", "style": 2, "key": action_key or "noop"}]
+        else [{"text": "查看详情", "style": 2, "key": "noop:0"}]
     )
     card: dict[str, Any] = {
         "card_type": "button_interaction",
@@ -87,6 +87,43 @@ def build_wecom_aibot_callback_card(
     if card_task_id:
         card["task_id"] = card_task_id
     return card
+
+
+def build_wecom_aibot_failed_outbox_result(
+    *,
+    recipient: str,
+    frame: dict[str, Any],
+    response_body: str,
+    raw_error: str,
+):
+    """Map failed vs in-flight-ambiguous gateway outbox records into honest NotificationResult (S19-R06)."""
+    from .base import NotificationResult
+
+    err_str = str(raw_error or "")
+    if err_str.startswith("[ambiguous_in_flight]"):
+        clean_err = err_str.removeprefix("[ambiguous_in_flight]").strip()
+        return NotificationResult(
+            success=False,
+            recipient=recipient,
+            payload=frame,
+            response_body=response_body,
+            error=clean_err or "消息已发出但等待长连接网关回执超时，投递结果未知",
+            delivery_status="unknown",
+            evidence={
+                "source": "wecom_aibot_gateway_in_flight_timeout",
+                "ambiguous_network_error": True,
+                "manual_verification_required": True,
+            },
+        )
+    return NotificationResult(
+        success=False,
+        recipient=recipient,
+        payload=frame,
+        response_body=response_body,
+        error=err_str or "长连接网关发送失败",
+        delivery_status="failed",
+        evidence={"source": "wecom_aibot_gateway_rejected"},
+    )
 
 
 async def handle_wecom_aibot_msg_callback(
@@ -265,25 +302,35 @@ async def handle_wecom_aibot_event_callback(
                 status_text,
             )
             if req_id:
-                updated_card = await asyncio.to_thread(
-                    build_wecom_aibot_callback_card,
-                    plugin,
-                    channel_id=channel_id,
-                    inc_id=inc_id,
-                    ok=ok,
-                    status_text=status_text,
-                    from_userid=from_userid,
-                    card_task_id=card_task_id,
-                    action_key=action_key,
-                )
-                update_frame = build_wecom_aibot_frame(
-                    "aibot_respond_update_msg",
-                    req_id=req_id,
-                    body={
-                        "response_type": "update_template_card",
-                        "template_card": updated_card,
-                    },
-                )
-                await ws.send(json.dumps(update_frame, ensure_ascii=False))
+                if not ok:
+                    # S19-R04: NEVER overwrite shared group card when an unauthorized/failed click occurs!
+                    deny_msg = status_text or "无权执行该操作或操作未完成，原卡片保持不变。"
+                    reply_frame = build_wecom_aibot_frame(
+                        "aibot_respond_msg",
+                        req_id=req_id,
+                        body={"msgtype": "markdown", "markdown": {"content": f"⚠️ {deny_msg}"}},
+                    )
+                    await ws.send(json.dumps(reply_frame, ensure_ascii=False))
+                else:
+                    updated_card = await asyncio.to_thread(
+                        build_wecom_aibot_callback_card,
+                        plugin,
+                        channel_id=channel_id,
+                        inc_id=inc_id,
+                        ok=ok,
+                        status_text=status_text,
+                        from_userid=from_userid,
+                        card_task_id=card_task_id,
+                        action_key=action_key,
+                    )
+                    update_frame = build_wecom_aibot_frame(
+                        "aibot_respond_update_msg",
+                        req_id=req_id,
+                        body={
+                            "response_type": "update_template_card",
+                            "template_card": updated_card,
+                        },
+                    )
+                    await ws.send(json.dumps(update_frame, ensure_ascii=False))
     except Exception:
         logger.exception("[WeComAIBot ch=%s] Error handling aibot_event_callback", channel_id)

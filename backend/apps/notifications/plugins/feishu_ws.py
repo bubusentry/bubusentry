@@ -506,7 +506,8 @@ class FeishuWsPlugin(BaseLongConnectionPlugin):
         chat_id = str(msg.get("chat_id") or "")
         if chat_id:
             sender = ev.get("sender") or {}
-            sender_id = str((sender.get("sender_id") or {}).get("open_id") or "")
+            sender_id_obj = sender.get("sender_id") if isinstance(sender.get("sender_id"), dict) else {}
+            sender_id = str(sender_id_obj.get("open_id") or sender_id_obj.get("user_id") or "")
             chat_type = 2 if msg.get("chat_type") == "group" else 1
             record_discovered_session(
                 channel_id,
@@ -616,7 +617,7 @@ class FeishuWsPlugin(BaseLongConnectionPlugin):
                 service_id = int((qs.get("service_id") or ["0"])[0] or 0)
                 client_cfg = ep_payload.get("ClientConfig") or {}
                 ping_interval = max(15, int(client_cfg.get("PingInterval") or 90))
-                chunk_cache: dict[str, dict[int, bytes]] = {}
+                chunk_cache: dict[str, tuple[float, dict[int, bytes]]] = {}
                 last_ping_ts = time.monotonic()
 
                 async with websockets.connect(ws_url, ping_interval=None, max_size=4 * 1024 * 1024) as ws:
@@ -675,7 +676,14 @@ class FeishuWsPlugin(BaseLongConnectionPlugin):
                                     chunk_seq = max(0, int(frame.get_header("seq", "0") or 0))
                                     payload_bytes = frame.payload
                                     if total_chunks > 1 and msg_id:
-                                        bucket = chunk_cache.setdefault(msg_id, {})
+                                        now_c = time.monotonic()
+                                        if len(chunk_cache) >= 256:
+                                            expired_keys = [k for k, (ts_c, _) in chunk_cache.items() if now_c - ts_c > 60.0]
+                                            for k in expired_keys:
+                                                chunk_cache.pop(k, None)
+                                            while len(chunk_cache) >= 256:
+                                                chunk_cache.pop(next(iter(chunk_cache)), None)
+                                        _, bucket = chunk_cache.setdefault(msg_id, (now_c, {}))
                                         bucket[chunk_seq] = payload_bytes
                                         if len(bucket) < total_chunks:
                                             continue
@@ -742,12 +750,19 @@ class FeishuWsPlugin(BaseLongConnectionPlugin):
                                 error=res.error,
                             )
             except Exception as exc:
-                logger.warning("Feishu WS gateway error (channel=%s): %s", channel_id, exc)
+                from apps.common.secrets import sanitize_secret_text
+
+                safe_err = sanitize_secret_text(
+                    exc,
+                    max_len=500,
+                    extra_secrets=[*self.sensitive_values_from_config(config), locals().get("ws_url") or ""],
+                )
+                logger.warning("Feishu WS gateway error (channel=%s): %s", channel_id, safe_err)
                 await asyncio.to_thread(
                     update_gateway_state,
                     channel_id,
                     status=GatewayConnectionStatus.RECONNECTING,
-                    last_error=str(exc)[:500],
+                    last_error=safe_err,
                 )
                 try:
                     await asyncio.wait_for(stop_event.wait(), timeout=5.0)

@@ -529,6 +529,7 @@ class TestS1902WarRoomLinkageAndEvidenceCapture:
             chat_name="INC-LIVE",
             status=WarRoomStatus.ACTIVE,
             member_user_ids=[ctx["member"].id],
+            meta={"remote_group_created": True},
         )
 
         # 1. Reassign adds ONLY the new member (add-only, retains original member)

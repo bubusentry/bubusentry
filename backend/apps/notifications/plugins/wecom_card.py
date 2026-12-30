@@ -149,8 +149,9 @@ def build_wecom_template_card_from_spec(
     selection_options: list[dict[str, str]] = []
 
     if not is_resolved:
+        max_direct_buttons = 5
         for act in spec.allowed_actions:
-            if act.action_type in ("ack", "resolve", "create_warroom", "ai_triage") and len(button_list) < 6:
+            if act.action_type in ("ack", "resolve", "create_warroom", "ai_triage") and len(button_list) < max_direct_buttons:
                 style_val = 1 if act.style == "primary" else 3 if act.style == "danger" else 2
                 button_list.append(
                     {
@@ -182,7 +183,12 @@ def build_wecom_template_card_from_spec(
                             }
                         )
 
-    use_button_card = (not is_resolved and bool(button_list)) or force_button_interaction
+    if selection_options and not is_resolved:
+        button_list = button_list[:5] + [
+            {"text": "执行所选", "style": 1, "key": f"quick_action:{spec.incident_id}"}
+        ]
+
+    use_button_card = (not is_resolved and (bool(button_list) or bool(selection_options))) or force_button_interaction
     card: dict[str, Any] = {
         "card_type": "button_interaction" if use_button_card else "text_notice",
         "source": {
