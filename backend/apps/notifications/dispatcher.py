@@ -419,11 +419,15 @@ def dispatch_channel_notification(
         next_retry_at=next_retry_at,
     )
 
+    skip_card_receipt = bool(
+        isinstance(getattr(target, "extra", None), dict) and target.extra.get("skip_card_receipt")
+    )
     if (
         is_contract_plugin
         and incident is not None
         and final_status == NotificationLogStatus.SUCCESS
         and ext_msg_id
+        and not skip_card_receipt
         and plugin.has_capability("card_update")
     ):
         try:

@@ -245,7 +245,7 @@ def handle_warroom_chatops_command(
     """
     from .commands import ack_incident, add_incident_comment, resolve_incident
 
-    cleaned = re.sub(r"@[^\s]+\s*", "", (text or "").strip()).strip()
+    cleaned = re.sub(r"(?:<@[^>]+>|@[^\s]+)\s*", "", (text or "").strip()).strip()
     parts = cleaned.split(None, 1) if cleaned else []
     cmd = parts[0].lower().lstrip("/") if parts else ""
     raw_arg = parts[1].strip() if len(parts) > 1 else ""

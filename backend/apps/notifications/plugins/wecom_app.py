@@ -565,6 +565,7 @@ class WeComAppPlugin(StatelessNotifierPlugin):
             if response_code and status_text:
                 refreshed_card: dict[str, Any] | None = None
                 inc_id = outcome.get("incident_id")
+                refreshed_spec = None
                 if inc_id and channel is not None:
                     try:
                         from apps.incidents.models import Incident
@@ -576,18 +577,27 @@ class WeComAppPlugin(StatelessNotifierPlugin):
                             .first()
                         )
                         if inc is not None:
-                            spec = build_incident_card_spec(
+                            refreshed_spec = build_incident_card_spec(
                                 inc,
                                 channel_config=config,
                                 capabilities=self.manifest.capabilities,
                             )
-                            refreshed_card = build_wecom_template_card_from_spec(spec, task_id=task_id)
+                            refreshed_card = build_wecom_template_card_from_spec(refreshed_spec, task_id=task_id)
                     except Exception:
                         logger.debug("Fallback to button replace_name for WeCom callback", exc_info=True)
                 if refreshed_card is not None:
-                    WeComAppNotifier.update_card_status(
+                    upd_ok = WeComAppNotifier.update_card_status(
                         config, response_code, status_text, template_card=refreshed_card
                     )
+                    if upd_ok and refreshed_spec is not None and channel is not None and inc_id:
+                        from apps.notifications.card_sync import mark_incident_card_receipt_synced
+
+                        mark_incident_card_receipt_synced(
+                            channel_id=channel.id,
+                            incident_id=int(inc_id),
+                            content_hash=refreshed_spec.content_hash,
+                            task_id=task_id,
+                        )
                 else:
                     WeComAppNotifier.update_card_status(config, response_code, status_text)
         return 200, "success", "text/plain"

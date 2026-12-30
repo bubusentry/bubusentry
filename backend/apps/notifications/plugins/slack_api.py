@@ -327,13 +327,22 @@ def fetch_slack_message_text(
         resp = do_get(
             f"{api_base}/conversations.history",
             headers={"Authorization": f"Bearer {bot_token}"},
-            params={"channel": channel_id, "latest": message_ts, "inclusive": "true", "limit": 1},
+            params={
+                "channel": channel_id,
+                "oldest": message_ts,
+                "latest": message_ts,
+                "inclusive": "true",
+                "limit": 1,
+            },
             timeout=(3.0, 8.0),
         )
         body = _safe_json(resp) or {}
         if resp.status_code == 200 and body.get("ok") is True:
             msgs = body.get("messages") or []
             if isinstance(msgs, list) and msgs and isinstance(msgs[0], dict):
+                # S19-R09: Fail-closed exact ts match so thread replies / deleted msgs never capture a wrong msg
+                if str(msgs[0].get("ts") or "").strip() != str(message_ts).strip():
+                    return ""
                 return str(msgs[0].get("text") or "").strip()
         return ""
     except Exception as exc:

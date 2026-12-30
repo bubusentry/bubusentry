@@ -204,6 +204,15 @@ export function useIncidentWarroom(deps: {
 			const total = (s.synced || 0) + (s.skipped || 0) + (s.expired || 0) + (s.failed || 0);
 			if (total === 0) {
 				ElMessage.info(t('message.bubu.incidents.messages.warroomCardsSyncEmpty'));
+			} else if ((s.failed || 0) > 0 && (s.synced || 0) === 0) {
+				ElMessage.warning(
+					t('message.bubu.incidents.messages.warroomCardsSynced', {
+						synced: s.synced || 0,
+						skipped: s.skipped || 0,
+						expired: s.expired || 0,
+						failed: s.failed || 0,
+					})
+				);
 			} else {
 				ElMessage.success(
 					t('message.bubu.incidents.messages.warroomCardsSynced', {

@@ -223,7 +223,7 @@ export const incidentApi = {
 		};
 		card_receipts: IncidentCardReceiptItem[];
 	}> {
-		return bubuClient.post(`/api/v1/incidents/${id}/warroom/sync-cards/`);
+		return bubuClient.post(`/api/v1/incidents/${id}/warroom/sync-cards/`, {}, { timeout: 60000 });
 	},
 	archiveWarRoom(id: number): Promise<{
 		ok: boolean;

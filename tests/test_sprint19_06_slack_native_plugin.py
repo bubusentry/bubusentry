@@ -440,7 +440,9 @@ def test_slack_socket_mode_envelope_reaction_capture_and_explicit_mention_captur
 
     with patch(
         "apps.notifications.plugins.slack_app.requests.get",
-        return_value=_mk_response(200, {"ok": True, "messages": [{"text": "Broker-3 disk IO saturated"}]}),
+        return_value=_mk_response(
+            200, {"ok": True, "messages": [{"ts": "1700000300.000100", "text": "Broker-3 disk IO saturated"}]}
+        ),
     ) as mock_get:
         assert plugin.handle_socket_envelope(ch.id, _react_env("thumbsup", "U_SK_MEM"))["handled"] is False
         assert mock_get.call_count == 0

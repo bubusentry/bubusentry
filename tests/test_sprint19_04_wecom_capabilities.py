@@ -500,7 +500,7 @@ def test_wecom_aibot_honest_capabilities_5s_callback_and_explicit_evidence_captu
     inc.refresh_from_db()
     assert inc.severity == "P1"
     view_frame = json.loads(fake_ws.send.call_args.args[0])
-    assert view_frame["cmd"] == "aibot_respond_update_msg"
+    assert view_frame["cmd"] == "aibot_respond_msg"
     assert view_frame["headers"]["req_id"] == "req_view_1"
 
     fake_ws.send.reset_mock()

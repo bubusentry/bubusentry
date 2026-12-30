@@ -542,6 +542,27 @@ def build_incident_card_spec_from_context(
         overrides["assignee_name"] = str(context["assignee_name"])
 
     if overrides:
+        if "status" in overrides or "severity" in overrides:
+            policy = resolve_card_policy(
+                getattr(getattr(inc_obj, "workspace", None), "settings", None),
+                channel_config,
+            )
+            cap_set = set(capabilities) if capabilities is not None else None
+            frozen_proxy = type(
+                "FrozenIncidentProxy",
+                (),
+                {
+                    "id": inc_obj.id,
+                    "status": overrides.get("status", spec.status),
+                    "severity": overrides.get("severity", spec.severity),
+                },
+            )()
+            overrides["allowed_actions"] = _build_allowed_actions(
+                frozen_proxy,
+                enabled_actions=policy["enabled_actions"],
+                has_active_warroom=spec.warroom is not None,
+                capabilities=cap_set,
+            )
         spec = replace(spec, **overrides)
         spec.content_hash = compute_card_content_hash(spec)
     return spec
@@ -550,12 +571,15 @@ def build_incident_card_spec_from_context(
 def list_workspace_reassign_candidates(workspace_id: int, *, limit: int = 20) -> list[dict[str, str]]:
     """
     Shared plugin helper (S19-03/04+): return active workspace MEMBER+ users only
-    (never VIEWER, inactive users, or cross-workspace users) for IM card reassign pickers.
+    (including both direct `WorkspaceMember` and dynamic RBAC `rbac_grants`, never VIEWER,
+    inactive users, or cross-workspace users) for IM card reassign pickers.
     """
-    from apps.workspace.models import WORKSPACE_ROLE_RANK, WorkspaceMember, WorkspaceRole
+    from apps.workspace.grants import normalize_rbac_grants
+    from apps.workspace.models import WORKSPACE_ROLE_RANK, Workspace, WorkspaceMember, WorkspaceRole
+    from apps.workspace.org_resolver import resolve_users_by_dept_ids, resolve_users_by_role_ids
 
     min_rank = WORKSPACE_ROLE_RANK[WorkspaceRole.MEMBER]
-    allowed_roles = [role for role, rank in WORKSPACE_ROLE_RANK.items() if rank >= min_rank]
+    allowed_roles = {role for role, rank in WORKSPACE_ROLE_RANK.items() if rank >= min_rank}
     members = (
         WorkspaceMember.objects.select_related("user")
         .filter(
@@ -574,4 +598,33 @@ def list_workspace_reassign_candidates(workspace_id: int, *, limit: int = 20) ->
         seen.add(u.id)
         label = (getattr(u, "name", "") or u.username or f"User#{u.id}")[:40]
         out.append({"user_id": str(u.id), "label": label})
+
+    if len(out) < limit:
+        ws = Workspace.objects.filter(pk=workspace_id).only("settings").first()
+        raw_grants = (ws.settings or {}).get("rbac_grants") if (ws and isinstance(ws.settings, dict)) else None
+        if isinstance(raw_grants, list) and raw_grants:
+            extra_users: dict[int, Any] = {}
+            for g in normalize_rbac_grants(raw_grants):
+                if g.get("role_code") not in allowed_roles:
+                    continue
+                sid = g.get("subject_id")
+                if not sid:
+                    continue
+                if g.get("subject_type") == "dept":
+                    for u in resolve_users_by_dept_ids([int(sid)], include_children=bool(g.get("include_children", True))):
+                        if getattr(u, "is_active", False):
+                            extra_users[u.id] = u
+                elif g.get("subject_type") == "role":
+                    for u in resolve_users_by_role_ids([int(sid)]):
+                        if getattr(u, "is_active", False):
+                            extra_users[u.id] = u
+            for uid in sorted(extra_users):
+                if len(out) >= limit:
+                    break
+                if uid in seen:
+                    continue
+                u = extra_users[uid]
+                seen.add(uid)
+                label = (getattr(u, "name", "") or u.username or f"User#{uid}")[:40]
+                out.append({"user_id": str(uid), "label": label})
     return out

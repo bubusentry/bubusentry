@@ -14,10 +14,13 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import time
 from typing import Any
 from urllib.parse import parse_qs
 
 import requests
+
+from apps.common.secrets import sanitize_secret_text
 
 from apps.notifications.models import (
     GatewayConnectionStatus,
@@ -420,6 +423,17 @@ class SlackAppPlugin(BaseLongConnectionPlugin):
             item_ch = str(item.get("channel") or "").strip()
             item_ts = str(item.get("ts") or "").strip()
             user_id = str(ev.get("user") or "").strip()
+            if not item_ch or not item_ts or channel is None:
+                return CallbackActionIntent(kind="noop", response_status=200, response_body="ok", response_content_type="text/plain")
+            from apps.incidents.models import IncidentWarRoom, WarRoomStatus
+
+            if not IncidentWarRoom.objects.filter(
+                workspace_id=channel.workspace_id,
+                channel_id=channel.id,
+                chat_id=item_ch,
+                status=WarRoomStatus.ACTIVE,
+            ).exists():
+                return CallbackActionIntent(kind="noop", response_status=200, response_body="ok", response_content_type="text/plain")
             msg_text = fetch_slack_message_text(
                 config,
                 channel_id=item_ch,
@@ -427,7 +441,7 @@ class SlackAppPlugin(BaseLongConnectionPlugin):
                 extra_secrets=self.sensitive_values_from_config(config),
                 get_fn=requests.get,
             )
-            if not item_ch or not msg_text:
+            if not msg_text:
                 return CallbackActionIntent(kind="noop", response_status=200, response_body="ok", response_content_type="text/plain")
             return CallbackActionIntent(
                 kind="evidence_capture",
@@ -464,10 +478,15 @@ class SlackAppPlugin(BaseLongConnectionPlugin):
                         external_user_id=user_id,
                         source_label="Slack 显式收录",
                     )
+                from .slack_blocks import _SLACK_MENTION_RE
+
+                cleaned_cmd = _SLACK_MENTION_RE.sub("", text).strip()
+                if not cleaned_cmd:
+                    return CallbackActionIntent(kind="noop", response_status=200, response_body="ok", response_content_type="text/plain")
                 return CallbackActionIntent(
                     kind="chatops_command",
                     chat_id=chan_id,
-                    text=text,
+                    text=cleaned_cmd,
                     external_user_id=user_id,
                     source_label="Slack 群聊指令",
                 )
@@ -646,7 +665,9 @@ class SlackAppPlugin(BaseLongConnectionPlugin):
 
         import websockets
 
+        extra_secrets = self.sensitive_values_from_config(config)
         while not stop_event.is_set():
+            ws_url = ""
             await asyncio.to_thread(
                 update_gateway_state,
                 channel_id,
@@ -666,6 +687,7 @@ class SlackAppPlugin(BaseLongConnectionPlugin):
                     raise RuntimeError(f"Slack Socket Mode 握手失败: {open_data.get('error') or open_resp.status_code}")
 
                 async with websockets.connect(ws_url, ping_interval=30, ping_timeout=15) as ws:
+                    last_hb_ts = time.monotonic()
                     await asyncio.to_thread(
                         update_gateway_state,
                         channel_id,
@@ -675,24 +697,44 @@ class SlackAppPlugin(BaseLongConnectionPlugin):
                         meta={"plugin": self.manifest.channel_type, "mode": "socket_mode"},
                     )
                     while not stop_event.is_set():
+                        now_mono = time.monotonic()
+                        if now_mono - last_hb_ts >= 30.0:
+                            await asyncio.to_thread(
+                                update_gateway_state,
+                                channel_id,
+                                status=GatewayConnectionStatus.CONNECTED,
+                                heartbeat=True,
+                                last_error="",
+                            )
+                            last_hb_ts = now_mono
                         try:
                             raw = await asyncio.wait_for(ws.recv(), timeout=1.0)
+                        except asyncio.TimeoutError:
+                            continue
+                        try:
                             envelope = json.loads(raw)
+                            if not isinstance(envelope, dict):
+                                continue
                             env_id = str(envelope.get("envelope_id") or "").strip()
                             if env_id:
                                 await ws.send(json.dumps({"envelope_id": env_id}))
                             if envelope.get("type") == "disconnect":
                                 break
                             await asyncio.to_thread(self.handle_socket_envelope, channel_id, envelope)
-                        except asyncio.TimeoutError:
-                            pass
+                        except Exception as frame_exc:
+                            logger.warning(
+                                "[SlackApp ch=%s] Ignored malformed/failed socket envelope: %s",
+                                channel_id,
+                                sanitize_secret_text(frame_exc, max_len=300, extra_secrets=[*extra_secrets, ws_url]),
+                            )
             except Exception as exc:
-                logger.warning("Slack Socket Mode error (channel=%s): %s", channel_id, exc)
+                safe_err = sanitize_secret_text(exc, max_len=500, extra_secrets=[*extra_secrets, ws_url])
+                logger.warning("Slack Socket Mode error (channel=%s): %s", channel_id, safe_err)
                 await asyncio.to_thread(
                     update_gateway_state,
                     channel_id,
                     status=GatewayConnectionStatus.RECONNECTING,
-                    last_error=str(exc)[:500],
+                    last_error=safe_err,
                 )
                 try:
                     await asyncio.wait_for(stop_event.wait(), timeout=5.0)

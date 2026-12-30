@@ -225,6 +225,43 @@ def sync_warroom_members_for_incident(
     return {"incident_id": incident_id, "status": "synced", "added": len(added_ids)}
 
 
+def _is_owned_exclusive_warroom_group(
+    warroom: IncidentWarRoom,
+    channel,
+    plugin,
+    cfg: dict[str, Any],
+) -> tuple[bool, str]:
+    """
+    Shared P0 safety invariant (S19-R01):
+    Remote destructive/mutating group actions (`rename_warroom_group`, `archive_warroom_group`)
+    are ONLY allowed on platform-created dedicated War Room groups that are NOT shared with
+    another active incident and NOT the channel's default bound group.
+    """
+    if warroom is None or channel is None or plugin is None:
+        return False, "缺少作战室或渠道上下文"
+    chat_id = str(warroom.chat_id or "").strip()
+    if not chat_id or chat_id.startswith("wr_"):
+        return False, "站内虚拟作战室无远端群"
+    meta = warroom.meta if isinstance(warroom.meta, dict) else {}
+    if meta.get("remote_group_created") is not True:
+        return False, "非平台自建专属群（复用绑定群），已禁止远端改名或解散"
+    bound_chat = str(plugin.resolve_bound_chat_id(cfg) or "").strip()
+    if bound_chat and bound_chat == chat_id:
+        return False, "目标会话为渠道默认绑定群，已禁止远端改名或解散"
+    shared_exists = (
+        IncidentWarRoom.objects.filter(
+            channel_id=channel.id,
+            chat_id=chat_id,
+            status=WarRoomStatus.ACTIVE,
+        )
+        .exclude(pk=warroom.pk)
+        .exists()
+    )
+    if shared_exists:
+        return False, "目标群仍被其他活跃故障作战室共享，已禁止远端改名或解散"
+    return True, ""
+
+
 def handle_incident_resolved_warroom_linkage(incident_id: int) -> dict[str, Any]:
     """Apply user-configured post-resolution War Room actions (optional rename + optional delayed archive)."""
     wr = (
@@ -243,30 +280,34 @@ def handle_incident_resolved_warroom_linkage(incident_id: int) -> dict[str, Any]
         plugin = channel_plugin_registry.get_or_none(wr.channel.channel_type)
         prefix = str(policy["resolved_name_prefix"] or "[已解决] ")
         if plugin is not None and plugin.has_capability("warroom_rename_group"):
-            current_name = str(wr.chat_name or "")
-            if not current_name.startswith(prefix):
-                new_name = f"{prefix}{current_name}"[:160]
-                cfg = wr.channel.get_decrypted_config()
-                extra_secrets = plugin.sensitive_values_from_config(cfg)
-                try:
-                    res = plugin.rename_warroom_group(wr.channel, cfg, chat_id=wr.chat_id, new_name=new_name)
-                    if res.ok and res.status == "applied":
-                        with transaction.atomic():
-                            locked = IncidentWarRoom.objects.select_for_update().filter(pk=wr.pk, status=WarRoomStatus.ACTIVE).first()
-                            if locked is not None and locked.incident.status == IncidentStatus.RESOLVED:
-                                meta = dict(locked.meta or {})
-                                meta.setdefault("original_chat_name", locked.chat_name)
-                                meta["resolved_renamed"] = True
-                                locked.chat_name = new_name
-                                locked.meta = meta
-                                locked.save(update_fields=["chat_name", "meta"])
-                                renamed = True
-                except Exception as exc:
-                    logger.warning(
-                        "rename_warroom_group failed for wr #%s: %s",
-                        wr.id,
-                        sanitize_secret_text(exc, max_len=300, extra_secrets=extra_secrets),
-                    )
+            cfg = wr.channel.get_decrypted_config()
+            owned_ok, guard_reason = _is_owned_exclusive_warroom_group(wr, wr.channel, plugin, cfg)
+            if not owned_ok:
+                logger.info("Skip rename_warroom_group for wr #%s: %s", wr.id, guard_reason)
+            else:
+                current_name = str(wr.chat_name or "")
+                if not current_name.startswith(prefix):
+                    new_name = f"{prefix}{current_name}"[:160]
+                    extra_secrets = plugin.sensitive_values_from_config(cfg)
+                    try:
+                        res = plugin.rename_warroom_group(wr.channel, cfg, chat_id=wr.chat_id, new_name=new_name)
+                        if res.ok and res.status == "applied":
+                            with transaction.atomic():
+                                locked = IncidentWarRoom.objects.select_for_update().filter(pk=wr.pk, status=WarRoomStatus.ACTIVE).first()
+                                if locked is not None and locked.incident.status == IncidentStatus.RESOLVED:
+                                    meta = dict(locked.meta or {})
+                                    meta.setdefault("original_chat_name", locked.chat_name)
+                                    meta["resolved_renamed"] = True
+                                    locked.chat_name = new_name
+                                    locked.meta = meta
+                                    locked.save(update_fields=["chat_name", "meta"])
+                                    renamed = True
+                    except Exception as exc:
+                        logger.warning(
+                            "rename_warroom_group failed for wr #%s: %s",
+                            wr.id,
+                            sanitize_secret_text(exc, max_len=300, extra_secrets=extra_secrets),
+                        )
 
     archive_days = int(policy["auto_archive_after_days"] or 0)
     if archive_days > 0:
@@ -322,25 +363,29 @@ def handle_incident_reopened_warroom_linkage(incident_id: int) -> dict[str, Any]
         plugin = channel_plugin_registry.get_or_none(channel.channel_type) if channel else None
         if channel and plugin is not None and plugin.has_capability("warroom_rename_group") and current_chat_id and not current_chat_id.startswith("wr_"):
             cfg = channel.get_decrypted_config()
-            extra_secrets = plugin.sensitive_values_from_config(cfg)
-            try:
-                res = plugin.rename_warroom_group(channel, cfg, chat_id=current_chat_id, new_name=original_name)
-                if res.ok and res.status == "applied":
-                    with transaction.atomic():
-                        re_locked = IncidentWarRoom.objects.select_for_update().filter(pk=wr_pk, status=WarRoomStatus.ACTIVE).first()
-                        if re_locked is not None:
-                            m2 = dict(re_locked.meta or {})
-                            m2["resolved_renamed"] = False
-                            re_locked.chat_name = original_name
-                            re_locked.meta = m2
-                            re_locked.save(update_fields=["chat_name", "meta"])
-                            restored = True
-            except Exception as exc:
-                logger.warning(
-                    "restore warroom name failed for wr #%s: %s",
-                    wr_pk,
-                    sanitize_secret_text(exc, max_len=300, extra_secrets=extra_secrets),
-                )
+            owned_ok, guard_reason = _is_owned_exclusive_warroom_group(locked, channel, plugin, cfg)
+            if not owned_ok:
+                logger.info("Skip restore warroom name for wr #%s: %s", wr_pk, guard_reason)
+            else:
+                extra_secrets = plugin.sensitive_values_from_config(cfg)
+                try:
+                    res = plugin.rename_warroom_group(channel, cfg, chat_id=current_chat_id, new_name=original_name)
+                    if res.ok and res.status == "applied":
+                        with transaction.atomic():
+                            re_locked = IncidentWarRoom.objects.select_for_update().filter(pk=wr_pk, status=WarRoomStatus.ACTIVE).first()
+                            if re_locked is not None:
+                                m2 = dict(re_locked.meta or {})
+                                m2["resolved_renamed"] = False
+                                re_locked.chat_name = original_name
+                                re_locked.meta = m2
+                                re_locked.save(update_fields=["chat_name", "meta"])
+                                restored = True
+                except Exception as exc:
+                    logger.warning(
+                        "restore warroom name failed for wr #%s: %s",
+                        wr_pk,
+                        sanitize_secret_text(exc, max_len=300, extra_secrets=extra_secrets),
+                    )
 
     return {"incident_id": incident_id, "cancelled_archive": cancelled, "restored_name": restored}
 
@@ -409,21 +454,9 @@ def archive_due_warrooms_impl(*, limit: int = 100, now=None) -> dict[str, int]:
             target_chat_name = locked_wr.chat_name
             archived_wr = locked_wr
 
-        # Lock-free external I/O: archive remote group + push postmortem announcement
+        # Lock-free external I/O (S19-R01): ALWAYS push archive/postmortem announcement FIRST
+        # while the group is still open, THEN archive/disband ONLY if it is a platform-owned exclusive group.
         target_ch = NotificationChannel.objects.filter(pk=target_ch_id, is_active=True).first() if target_ch_id else None
-        remote_archive_note = ""
-        if target_ch and target_chat_id and not target_chat_id.startswith("wr_"):
-            plugin = channel_plugin_registry.get_or_none(target_ch.channel_type)
-            if plugin is not None and plugin.has_capability("warroom_archive_group"):
-                cfg = target_ch.get_decrypted_config()
-                extra_secrets = plugin.sensitive_values_from_config(cfg)
-                try:
-                    res = plugin.archive_warroom_group(target_ch, cfg, chat_id=target_chat_id)
-                    remote_archive_note = sanitize_secret_text(res.reason, max_len=300, extra_secrets=extra_secrets)
-                except Exception as exc:
-                    remote_archive_note = sanitize_secret_text(exc, max_len=300, extra_secrets=extra_secrets)
-                    logger.warning("Remote archive_warroom_group failed for wr #%s: %s", wr_id, remote_archive_note)
-
         pm_url = build_web_url(f"/bubusentry/postmortems?incident_id={target_inc.id}")
         arch_ok, arch_err, arch_status = _unpack_announcement_result(
             _dispatch_warroom_im_announcement(
@@ -435,6 +468,24 @@ def archive_due_warrooms_impl(*, limit: int = 100, now=None) -> dict[str, int]:
                 postmortem_url=pm_url,
             )
         )
+
+        remote_archive_note = ""
+        if target_ch and target_chat_id and not target_chat_id.startswith("wr_"):
+            plugin = channel_plugin_registry.get_or_none(target_ch.channel_type)
+            if plugin is not None and plugin.has_capability("warroom_archive_group"):
+                cfg = target_ch.get_decrypted_config()
+                owned_ok, guard_reason = _is_owned_exclusive_warroom_group(archived_wr, target_ch, plugin, cfg)
+                if not owned_ok:
+                    remote_archive_note = f"已跳过远端归档/解散：{guard_reason}"
+                    logger.info("Skip archive_warroom_group for wr #%s: %s", wr_id, guard_reason)
+                else:
+                    extra_secrets = plugin.sensitive_values_from_config(cfg)
+                    try:
+                        res = plugin.archive_warroom_group(target_ch, cfg, chat_id=target_chat_id)
+                        remote_archive_note = sanitize_secret_text(res.reason, max_len=300, extra_secrets=extra_secrets)
+                    except Exception as exc:
+                        remote_archive_note = sanitize_secret_text(exc, max_len=300, extra_secrets=extra_secrets)
+                        logger.warning("Remote archive_warroom_group failed for wr #%s: %s", wr_id, remote_archive_note)
         with transaction.atomic():
             final_wr = IncidentWarRoom.objects.select_for_update().filter(pk=wr_id).first()
             if final_wr is not None:

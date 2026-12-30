@@ -176,7 +176,8 @@ class WeComAppNotifier(BaseNotifier):
         corp_secret = config.get("corp_secret", "").strip()
         agent_id = config.get("agent_id")
         if not (corp_id and corp_secret and agent_id and response_code):
-            return
+            return False
+        token = ""
         try:
             token = WeComAppNotifier.fetch_access_token(corp_id, corp_secret)
             body: dict[str, Any] = {
@@ -187,13 +188,25 @@ class WeComAppNotifier(BaseNotifier):
                 body["template_card"] = template_card
             else:
                 body["button"] = {"replace_name": button_text[:32]}
-            requests.post(
-                f"https://qyapi.weixin.qq.com/cgi-bin/message/update_template_card?access_token={token}",
+            resp = requests.post(
+                "https://qyapi.weixin.qq.com/cgi-bin/message/update_template_card",
+                params={"access_token": token},
                 json=body,
                 timeout=_HTTP_TIMEOUT,
             )
+            try:
+                data = resp.json() if getattr(resp, "content", None) else {}
+            except Exception:
+                data = {}
+            return resp.status_code == 200 and (not isinstance(data, dict) or data.get("errcode", 0) == 0)
         except Exception as exc:
-            logger.warning("WeCom template card button update failed: %s", exc)
+            from apps.common.secrets import sanitize_secret_text
+
+            logger.warning(
+                "WeCom template card button update failed: %s",
+                sanitize_secret_text(exc, max_len=300, extra_secrets=[token, corp_secret, response_code]),
+            )
+            return False
 
     def send(self, config, context, recipients=None, template_override="") -> NotificationResult:
         corp_id = config.get("corp_id", "").strip()
@@ -216,9 +229,11 @@ class WeComAppNotifier(BaseNotifier):
 
         from apps.notifications.plugins.wecom_card import build_wecom_template_card_from_context
 
+        import uuid as _uuid
+
         inc = context.get("incident", {})
         incident_id = inc.get("id", 0)
-        task_id = f"bs-inc-{incident_id}-{int(time.time())}"
+        task_id = f"bs-inc-{incident_id}-{int(time.time())}-{_uuid.uuid4().hex[:6]}"
         caps = config.get("_plugin_capabilities")
         template_card = build_wecom_template_card_from_context(
             context,

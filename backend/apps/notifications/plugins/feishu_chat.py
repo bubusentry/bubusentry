@@ -40,13 +40,22 @@ def create_feishu_chat_via_api(
     secrets_list = [*(extra_secrets or []), app_secret]
 
     member_uids = [u.id for u in (members or []) if getattr(u, "id", None) is not None]
-    all_open_ids = get_users_external_ids_ordered(member_uids, identity_provider or "feishu")
-    open_ids = all_open_ids[:30]
-    trunc_hint = (
-        f"（受平台单次建群上限限制，已拉入前 30/{len(all_open_ids)} 名成员）"
-        if len(all_open_ids) > 30
-        else ""
-    )
+    all_ext_ids = get_users_external_ids_ordered(member_uids, identity_provider or "feishu")
+    open_ids = [eid for eid in all_ext_ids if eid.startswith("ou_")]
+    user_ids = [eid for eid in all_ext_ids if not eid.startswith("ou_")]
+
+    if open_ids:
+        primary_type = "open_id"
+        primary_ids = open_ids[:30]
+        remaining_ids = open_ids[30:] + user_ids
+    elif user_ids:
+        primary_type = "user_id"
+        primary_ids = user_ids[:30]
+        remaining_ids = user_ids[30:]
+    else:
+        primary_type = "open_id"
+        primary_ids = []
+        remaining_ids = []
 
     getter = token_getter or get_feishu_tenant_access_token
     token, err = getter(api_base, app_id, app_secret)
@@ -60,17 +69,41 @@ def create_feishu_chat_via_api(
     try:
         resp = requests.post(
             f"{api_base}/open-apis/im/v1/chats",
+            params={"user_id_type": primary_type},
             headers={"Authorization": f"Bearer {token}", "Content-Type": "application/json"},
-            json={"name": chat_name[:60], "user_id_list": open_ids, "chat_mode": "group"},
+            json={"name": chat_name[:60], "user_id_list": primary_ids, "chat_mode": "group"},
             timeout=(3.0, 8.0),
         )
         body = resp.json() if resp.content else {}
         cid = (body.get("data") or {}).get("chat_id")
         if resp.status_code == 200 and body.get("code") == 0 and cid:
+            extra_note = ""
+            if remaining_ids:
+                # Invite mixed-type or overflow (>30) members right after chat creation (S19-R07)
+                rem_set = set(remaining_ids)
+                rem_members = [
+                    u for u in (members or [])
+                    if getattr(u, "id", None) is not None
+                    and any(
+                        eid in rem_set
+                        for eid in get_users_external_ids_ordered([u.id], identity_provider or "feishu")
+                    )
+                ]
+                if rem_members:
+                    sync_res = sync_feishu_chat_members_via_api(
+                        config,
+                        chat_id=str(cid),
+                        members=rem_members,
+                        identity_provider=identity_provider,
+                        extra_secrets=secrets_list,
+                        token_getter=getter,
+                    )
+                    if sync_res.added_count > 0:
+                        extra_note = f"（已自动补拉其余 {sync_res.added_count} 名成员）"
             return WarRoomGroupResult(
                 chat_id=str(cid),
                 join_url="",
-                note=f"已通过飞书开放平台自动拉起专属作战群{trunc_hint}",
+                note=f"已通过飞书开放平台自动拉起专属作战群{extra_note}",
                 remote_created=True,
             )
         safe_msg = sanitize_secret_text(

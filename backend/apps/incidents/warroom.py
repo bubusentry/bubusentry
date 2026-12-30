@@ -229,7 +229,11 @@ def _dispatch_warroom_im_announcement(
         target = DeliveryTarget(
             kind="chat" if target_chat_id else "default",
             chat_id=target_chat_id,
-            extra={"prefer_markdown": True, "warroom_id": warroom.id},
+            extra={
+                "prefer_markdown": True,
+                "warroom_id": warroom.id,
+                "skip_card_receipt": kind == "archived",
+            },
         )
         log = dispatch_channel_notification(
             channel=channel,

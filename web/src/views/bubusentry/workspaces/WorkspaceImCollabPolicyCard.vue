@@ -230,7 +230,11 @@ async function savePolicy() {
 		payload.im_card_policy = nextCard;
 	}
 	if (!isEqualJson(nextWarroom, baseline.value.warroom_policy)) {
-		payload.warroom_policy = nextWarroom;
+		const warroomPatch: Partial<WorkspaceWarRoomPolicy> = { ...nextWarroom };
+		if (!warroomPatch.rename_on_resolve && !String(warroomPatch.resolved_name_prefix || '').trim()) {
+			delete warroomPatch.resolved_name_prefix;
+		}
+		payload.warroom_policy = warroomPatch;
 	}
 	if (!payload.im_card_policy && !payload.warroom_policy) {
 		ElMessage.info(t('message.bubu.workspaces.imCollabNoChanges'));
