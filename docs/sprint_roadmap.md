@@ -452,7 +452,9 @@
   - 新增 `apps/notifications/card_sync.py`：跨入口 `on_commit` 异步原地刷卡引擎（锁外插件 I/O、单调 `card_version` 防乱序覆盖、`content_hash` 无变更跳过、单渠道失败隔离与脱敏、`EXPIRED` 止损）。
   - 新增 `apps/incidents/warroom_linkage.py`：空间可配 `warroom_policy`（默认保守态），支持转派/升级增量补拉成员（只增不踢）、结案防重复前缀改名、可选延迟归档与重开自动取消归档（Beat 锁内二次复验防竞态误归档）。
   - 在 `warroom_chatops.py` 新增显式证据收录 `ingest_warroom_evidence`（支持写入时间线或已有复盘改进项，按 `(incident_id, source_message_id)` 幂等防重，绝不静默抓全量聊天）。
-- **S19-03 · 飞书 WebSocket 插件全能力标杆打通（`feishu_ws` 先拆后堆 + `feishu_card.py`）📋 待开工**
+- **S19-03 · 飞书 WebSocket 插件全能力标杆打通（`feishu_ws` 先拆后堆 + `feishu_card` / `feishu_chat` / `feishu_codec`）✅ 已完成**
+  - 先拆后堆：拆出 `apps/notifications/plugins/feishu_card.py`、`feishu_chat.py` 与 `feishu_codec.py`，`feishu_ws.py` 由 1,034 行降至 **755 行**（全模块 ≤ 800 行，纳入 Gate 10 永久守卫并正式移出 Gate 11 超千行豁免名单）；在 `dispatcher.py` 建立平台无关的 `card_update` 自动回执落库钩子。
+  - 全能力打通：消费 `IncidentCardSpec` 渲染富交互卡片（按钮 + 暂缓/改级/转派 `select_static` 下拉，转派候选人仅限当前空间 `MEMBER+`）；实装 `card_update`（`PATCH /im/v1/messages/:id` + 撤回/超窗 `expired` 止损）、`warroom_sync_members`（按 `open_id/user_id` 自动分组并按 50 人分批 + 扣减 `invalid_id_list`）、`warroom_rename_group`、`warroom_archive_group`；支持 `im.message.reaction.created_v1`（可配 `capture_emoji_types`，默认 `PIN`，置空可显式停用）与显式引用回复收录时间线/改进项；补齐中英文插件元数据。
 - **S19-04 · 企业微信双插件打通（`wecom_app` + `wecom_aibot` 先拆后堆 + 超窗显式跳过语义）📋 待开工**
 - **S19-05 · 钉钉 Stream 插件全能力打通（`dingtalk_stream` 先拆后堆 + 可选场景群模板 ID 配置化建群/拉人）📋 待开工**
 - **S19-06 · 新增原生 Slack 双向交互与作战室插件（`slack_app` + `slack_blocks.py`，Socket Mode/HTTP 双模 + 双语元数据）📋 待开工**

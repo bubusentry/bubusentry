@@ -419,6 +419,42 @@ def dispatch_channel_notification(
         next_retry_at=next_retry_at,
     )
 
+    if (
+        is_contract_plugin
+        and incident is not None
+        and final_status == NotificationLogStatus.SUCCESS
+        and ext_msg_id
+        and plugin.has_capability("card_update")
+    ):
+        try:
+            from apps.notifications.card_sync import record_incident_message_receipt
+
+            snap_dict = safe_snapshot if isinstance(safe_snapshot, dict) else {}
+            recv_type = str(snap_dict.get("receive_id_type") or "").strip().lower()
+            is_user_target = (
+                snap_dict.get("addressing_mode") == "user"
+                or recv_type in ("open_id", "user_id")
+            )
+            target_id = str(snap_dict.get("receive_id") or snap_dict.get("chat_id") or recipient_str or "")
+            record_incident_message_receipt(
+                incident=incident,
+                channel=channel,
+                external_message_id=ext_msg_id,
+                platform=plugin.platform_key(),
+                target_kind="user" if is_user_target else "chat",
+                chat_id="" if is_user_target else target_id,
+                recipient_external_id=target_id if is_user_target else "",
+                notification_log=log,
+            )
+        except Exception:
+            logger.warning(
+                "Failed to record IncidentMessageReceipt for log#%s (inc=%s, ch=%s)",
+                log.id,
+                incident.id,
+                channel.id,
+                exc_info=True,
+            )
+
     if next_retry_at is not None and final_status == NotificationLogStatus.FAILED:
         from apps.common.reliability import schedule_after_commit
         from apps.pipeline.tasks import retry_notification_log
