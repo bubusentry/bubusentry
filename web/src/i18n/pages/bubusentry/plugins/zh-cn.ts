@@ -190,6 +190,11 @@ export default {
 							placeholder: '钉钉卡片平台发布后的 cardTemplateId',
 							help: '配置后通过 Stream 长连接推送双向互动卡片并回写故障状态；留空则使用 ActionCard 动作卡片。',
 						},
+						scene_group_template_id: {
+							label: '场景群模板 ID（可选）',
+							placeholder: '钉钉开放平台场景群 template_id',
+							help: '配置后自动拉起钉钉专属场景群作战室并支持动态补拉成员、结案改名与归档解散；留空则保留站内作战室或绑定已有群。',
+						},
 						api_base: {
 							label: 'API 基地址',
 						},

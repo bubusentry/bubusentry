@@ -190,6 +190,11 @@ export default {
 							placeholder: 'Published cardTemplateId from DingTalk Card Platform',
 							help: 'When configured, sends bi-directional interactive cards over Stream to write back incident actions; otherwise falls back to ActionCard.',
 						},
+						scene_group_template_id: {
+							label: 'Scene Group Template ID (Optional)',
+							placeholder: 'DingTalk Scene Group template_id',
+							help: 'When configured, automatically creates dedicated DingTalk Scene Group war rooms with member sync, rename, and disband; leave blank to keep in-app or manually bound groups.',
+						},
 						api_base: {
 							label: 'API Base URL',
 						},
