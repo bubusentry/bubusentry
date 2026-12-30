@@ -14,7 +14,7 @@ Design invariants (AGENTS.md Rules 3, 4, 5, 6, 11):
 """
 from __future__ import annotations
 
-from dataclasses import asdict, dataclass, field
+from dataclasses import asdict, dataclass, field, replace
 from datetime import timedelta
 import hashlib
 import json
@@ -476,4 +476,72 @@ def build_incident_card_spec(
         card_version=eff_version,
     )
     spec.content_hash = compute_card_content_hash(spec)
+    return spec
+
+
+def build_incident_card_spec_from_context(
+    context: dict[str, Any] | None,
+    *,
+    channel_config: dict[str, Any] | None = None,
+    capabilities: set[str] | list[str] | None = None,
+) -> IncidentCardSpec | None:
+    """
+    Shared plugin helper (S19-03+): resolve an `IncidentCardSpec` from a notification `context`
+    while preserving frozen delivery-snapshot fidelity (title/severity/status/incident_no/alert_count)
+    so retries never leak post-mutation Incident DB fields (AGENTS.md Rule 11).
+    """
+    if not isinstance(context, dict):
+        return None
+    raw_spec = context.get("card_spec")
+    if isinstance(raw_spec, IncidentCardSpec):
+        return raw_spec
+
+    inc_dict = context.get("incident")
+    if not isinstance(inc_dict, dict):
+        return None
+    inc_id = inc_dict.get("id")
+    if not inc_id or not str(inc_id).isdigit():
+        return None
+
+    from apps.incidents.models import Incident, IncidentStatus
+
+    inc_obj = (
+        Incident.objects.select_related("workspace", "assignee", "team")
+        .filter(pk=int(inc_id))
+        .first()
+    )
+    if inc_obj is None:
+        return None
+
+    spec = build_incident_card_spec(
+        inc_obj,
+        channel_config=channel_config,
+        capabilities=capabilities,
+        detail_url=str(context.get("detail_url") or ""),
+    )
+
+    overrides: dict[str, Any] = {}
+    if inc_dict.get("title"):
+        overrides["title"] = str(inc_dict["title"])
+    if inc_dict.get("incident_no"):
+        overrides["incident_no"] = str(inc_dict["incident_no"])
+    if inc_dict.get("severity"):
+        overrides["severity"] = str(inc_dict["severity"])
+    if inc_dict.get("status"):
+        frozen_status = str(inc_dict["status"])
+        overrides["status"] = frozen_status
+        status_labels = dict(IncidentStatus.choices)
+        if frozen_status in status_labels:
+            overrides["status_display"] = str(status_labels[frozen_status])
+    if inc_dict.get("alert_count") is not None:
+        try:
+            overrides["alert_count"] = int(inc_dict["alert_count"])
+        except (TypeError, ValueError):
+            logger.debug("Ignoring non-integer frozen alert_count=%r", inc_dict.get("alert_count"))
+    if context.get("assignee_name"):
+        overrides["assignee_name"] = str(context["assignee_name"])
+
+    if overrides:
+        spec = replace(spec, **overrides)
+        spec.content_hash = compute_card_content_hash(spec)
     return spec

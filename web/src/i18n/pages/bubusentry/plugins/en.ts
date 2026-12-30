@@ -160,6 +160,11 @@ export default {
 							label: 'API Base URL (Lark compatible)',
 							placeholder: 'https://open.feishu.cn',
 						},
+						capture_emoji_types: {
+							label: 'Timeline Capture Emoji Types (Optional)',
+							placeholder: 'PIN,OK',
+							helpText: 'Comma-separated Feishu emoji types (default PIN) that capture a War Room message into the incident timeline.',
+						},
 					},
 				},
 				dingtalk_stream: {

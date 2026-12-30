@@ -91,10 +91,6 @@ AUDITED_FILE_LINE_EXEMPTIONS: dict[str, tuple[int, str]] = {
         1080,
         "Self-contained WeCom WS bot plugin; deferred to Sprint 19 rich-card refactor.",
     ),
-    "apps/notifications/plugins/feishu_ws.py": (
-        1034,
-        "Self-contained Feishu WS bot plugin; deferred to Sprint 19 rich-card refactor.",
-    ),
 }
 
 
@@ -455,6 +451,9 @@ class TestArchitectureGuardrails:
             "apps/incidents/merge_commands.py",
             "apps/notifications/card_spec.py",
             "apps/notifications/card_sync.py",
+            "apps/notifications/plugins/feishu_card.py",
+            "apps/notifications/plugins/feishu_chat.py",
+            "apps/notifications/plugins/feishu_codec.py",
             "apps/statuspage/serializers.py",
             "apps/statuspage/public_views.py",
             "apps/analytics/aggregation_service.py",
@@ -478,6 +477,10 @@ class TestArchitectureGuardrails:
             "apps/incidents/merge_commands.py",
             "apps/notifications/card_spec.py",
             "apps/notifications/card_sync.py",
+            "apps/notifications/plugins/feishu_card.py",
+            "apps/notifications/plugins/feishu_chat.py",
+            "apps/notifications/plugins/feishu_codec.py",
+            "apps/notifications/plugins/feishu_ws.py",
             "apps/statuspage/views.py",
             "apps/statuspage/serializers.py",
             "apps/statuspage/public_views.py",

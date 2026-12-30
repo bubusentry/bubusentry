@@ -160,6 +160,11 @@ export default {
 							label: 'API 基地址（国际版 Lark 可改）',
 							placeholder: 'https://open.feishu.cn',
 						},
+						capture_emoji_types: {
+							label: '收录时间线触发表情（可选）',
+							placeholder: 'PIN,OK',
+							helpText: '在作战群对关键消息添加对应飞书表情（默认 PIN）即可一键收录进故障时间线，逗号分隔多个表情类型。',
+						},
 					},
 				},
 				dingtalk_stream: {
