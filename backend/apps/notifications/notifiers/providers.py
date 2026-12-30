@@ -164,8 +164,14 @@ class WeComAppNotifier(BaseNotifier):
         return token
 
     @staticmethod
-    def update_card_status(config: dict[str, Any], response_code: str, button_text: str):
-        """Best-effort update of interactive card buttons to disabled state after callback click."""
+    def update_card_status(
+        config: dict[str, Any],
+        response_code: str,
+        button_text: str,
+        *,
+        template_card: dict[str, Any] | None = None,
+    ):
+        """Best-effort update of interactive card (full template_card or disabled button fallback) after callback."""
         corp_id = config.get("corp_id", "").strip()
         corp_secret = config.get("corp_secret", "").strip()
         agent_id = config.get("agent_id")
@@ -173,13 +179,17 @@ class WeComAppNotifier(BaseNotifier):
             return
         try:
             token = WeComAppNotifier.fetch_access_token(corp_id, corp_secret)
+            body: dict[str, Any] = {
+                "agentid": int(agent_id),
+                "response_code": response_code,
+            }
+            if isinstance(template_card, dict) and template_card:
+                body["template_card"] = template_card
+            else:
+                body["button"] = {"replace_name": button_text[:32]}
             requests.post(
                 f"https://qyapi.weixin.qq.com/cgi-bin/message/update_template_card?access_token={token}",
-                json={
-                    "agentid": int(agent_id),
-                    "response_code": response_code,
-                    "button": {"replace_name": button_text[:32]},
-                },
+                json=body,
                 timeout=_HTTP_TIMEOUT,
             )
         except Exception as exc:
@@ -204,35 +214,25 @@ class WeComAppNotifier(BaseNotifier):
                 error="企微自建应用未解析到已绑定接收人且渠道未配置显式默认接收人（default_touser），已拒绝隐式发送。",
             )
 
+        from apps.notifications.plugins.wecom_card import build_wecom_template_card_from_context
+
         inc = context.get("incident", {})
         incident_id = inc.get("id", 0)
-        detail_url = context.get("detail_url", "")
-        task_id = f"ah-inc-{incident_id}-{int(time.time())}"
+        task_id = f"bs-inc-{incident_id}-{int(time.time())}"
+        caps = config.get("_plugin_capabilities")
+        template_card = build_wecom_template_card_from_context(
+            context,
+            channel_config=config,
+            capabilities=caps,
+            task_id=task_id,
+            template_override=template_override,
+        )
 
         payload = {
             "touser": touser,
             "msgtype": "template_card",
             "agentid": int(agent_id),
-            "template_card": {
-                "card_type": "button_interaction",
-                "source": {"desc": f"BubuSentry · {inc.get('severity', 'P2')}"},
-                "main_title": {
-                    "title": f"[{inc.get('severity', 'P2')}] {str(inc.get('title', ''))[:40]}",
-                    "desc": f"单号 {inc.get('incident_no', '-')}",
-                },
-                "sub_title_text": str(inc.get("description", ""))[:110] or "请尽快认领处置",
-                "horizontal_content_list": [
-                    {"keyname": "值班负责人", "value": context.get("assignee_name", "待认领")},
-                    {"keyname": "关联告警数", "value": str(inc.get("alert_count", 1))},
-                    {"keyname": "升级阶梯", "value": f"L{inc.get('current_escalation_level', 1)}"},
-                ],
-                "card_action": {"type": 1, "url": detail_url or build_web_url("/bubusentry/incidents")},
-                "task_id": task_id,
-                "button_list": [
-                    {"text": "认领接手", "style": 1, "key": f"ack:{incident_id}"},
-                    {"text": "标记解决", "style": 2, "key": f"resolve:{incident_id}"},
-                ],
-            },
+            "template_card": template_card,
         }
         try:
             token = self.fetch_access_token(corp_id, corp_secret)
@@ -245,6 +245,7 @@ class WeComAppNotifier(BaseNotifier):
             if resp.status_code == 200 and isinstance(body, dict) and "errcode" in body:
                 ok = body.get("errcode") == 0
                 ext_id = str(body.get("msgid") or "").strip()
+                response_code = str(body.get("response_code") or "").strip()
                 ev: dict[str, Any] = {
                     "source": "wecom_app_receipt" if ok else "wecom_app_rejected",
                     "http_status": resp.status_code,
@@ -252,6 +253,14 @@ class WeComAppNotifier(BaseNotifier):
                 }
                 if body.get("invaliduser"):
                     ev["invaliduser"] = str(body.get("invaliduser"))[:200]
+                rcpt_meta: dict[str, Any] = {
+                    "delivery_mode": "app_card",
+                    "task_id": str(template_card.get("task_id") or task_id),
+                }
+                if response_code:
+                    rcpt_meta["response_code"] = response_code
+                    rcpt_meta["response_code_issued_at"] = int(time.time())
+                    rcpt_meta["response_code_used"] = False
                 return NotificationResult(
                     success=ok,
                     recipient=touser,
@@ -261,6 +270,7 @@ class WeComAppNotifier(BaseNotifier):
                     delivery_status="success" if ok else "failed",
                     external_message_id=ext_id,
                     evidence=ev,
+                    receipt_meta=rcpt_meta if ok else {},
                 )
             receipt = classify_http_delivery_receipt(resp.status_code, resp.text or "", _safe_resp_headers(resp))
             return NotificationResult(

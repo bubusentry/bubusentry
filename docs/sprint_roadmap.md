@@ -455,7 +455,10 @@
 - **S19-03 · 飞书 WebSocket 插件全能力标杆打通（`feishu_ws` 先拆后堆 + `feishu_card` / `feishu_chat` / `feishu_codec`）✅ 已完成**
   - 先拆后堆：拆出 `apps/notifications/plugins/feishu_card.py`、`feishu_chat.py` 与 `feishu_codec.py`，`feishu_ws.py` 由 1,034 行降至 **755 行**（全模块 ≤ 800 行，纳入 Gate 10 永久守卫并正式移出 Gate 11 超千行豁免名单）；在 `dispatcher.py` 建立平台无关的 `card_update` 自动回执落库钩子。
   - 全能力打通：消费 `IncidentCardSpec` 渲染富交互卡片（按钮 + 暂缓/改级/转派 `select_static` 下拉，转派候选人仅限当前空间 `MEMBER+`）；实装 `card_update`（`PATCH /im/v1/messages/:id` + 撤回/超窗 `expired` 止损）、`warroom_sync_members`（按 `open_id/user_id` 自动分组并按 50 人分批 + 扣减 `invalid_id_list`）、`warroom_rename_group`、`warroom_archive_group`；支持 `im.message.reaction.created_v1`（可配 `capture_emoji_types`，默认 `PIN`，置空可显式停用）与显式引用回复收录时间线/改进项；补齐中英文插件元数据。
-- **S19-04 · 企业微信双插件打通（`wecom_app` + `wecom_aibot` 先拆后堆 + 超窗显式跳过语义）📋 待开工**
+- **S19-04 · 企业微信双插件打通（`wecom_app` + `wecom_aibot` 先拆后堆 + 超窗显式跳过语义）✅ 已完成**
+  - 先拆后堆：抽离共享 `wecom_card.py`、`wecom_chat.py` 与 `wecom_aibot_inbound.py`，并把 `list_workspace_reassign_candidates` 沉淀至平台公共 `card_spec.py`；`wecom_aibot.py` 由 1,080 行降至 **778 行**（全模块 ≤ 800 行，移出 Gate 11 超千行豁免名单并纳入 Gate 10 永久守卫，全仓仅剩声明式 `incidents/models.py` 1 项豁免）。
+  - 平台通用扩展：`NotificationResult.receipt_meta`、`BaseChannelPlugin.extract_receipt_meta` 与 `CardUpdateResult.meta_updates` 实现零厂商分支的回执元信息透传与原子写回（`response_code` 不落入 `VIEWER` 可见的 `delivery_evidence_json`）。
+  - 双插件诚实打通：`wecom_app` 实装 `card_update`（72h 单次 `response_code` 完整卡片刷新，超窗 `expired` 止损、已消费/`appchat` 群消息显式 `skipped`）、`warroom_sync_members` & `warroom_rename_group`（`appchat/update`，不声明不存在的 `warroom_archive_group`）及 `SelectedItems` 下拉回调；`wecom_aibot` 实装富交互卡片、5 秒回调窗 `aibot_respond_update_msg` 完整刷新与群聊显式收录时间线/改进项（不伪造跨入口 `card_update`）。
 - **S19-05 · 钉钉 Stream 插件全能力打通（`dingtalk_stream` 先拆后堆 + 可选场景群模板 ID 配置化建群/拉人）📋 待开工**
 - **S19-06 · 新增原生 Slack 双向交互与作战室插件（`slack_app` + `slack_blocks.py`，Socket Mode/HTTP 双模 + 双语元数据）📋 待开工**
 - **S19-07 · 前端配置化收口、作战室同步状态可见性与全矩阵验收 📋 待开工**

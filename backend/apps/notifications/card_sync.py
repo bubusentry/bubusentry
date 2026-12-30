@@ -196,6 +196,7 @@ def _apply_receipt_sync_writeback(
     content_hash: str,
     new_status: str,
     reason: str = "",
+    meta_updates: dict[str, Any] | None = None,
 ) -> bool:
     """Short atomic writeback guarded by strict monotonic `card_version` (never lets stale or same-version tasks win)."""
     now = timezone.now()
@@ -217,16 +218,20 @@ def _apply_receipt_sync_writeback(
         else:
             locked.last_sync_error = str(reason or "")[:1000]
         locked.sync_status = new_status
-        locked.save(
-            update_fields=[
-                "card_version",
-                "last_content_hash",
-                "last_synced_at",
-                "last_sync_error",
-                "sync_status",
-                "updated_at",
-            ]
-        )
+        update_fields = [
+            "card_version",
+            "last_content_hash",
+            "last_synced_at",
+            "last_sync_error",
+            "sync_status",
+            "updated_at",
+        ]
+        if isinstance(meta_updates, dict) and meta_updates:
+            merged_meta = dict(locked.meta) if isinstance(locked.meta, dict) else {}
+            merged_meta.update(meta_updates)
+            locked.meta = merged_meta
+            update_fields.append("meta")
+        locked.save(update_fields=update_fields)
         return True
 
 
@@ -322,10 +327,14 @@ def sync_incident_cards_impl(
             continue
 
         # External plugin I/O executes strictly outside any DB transaction/lock
+        meta_updates: dict[str, Any] = {}
         try:
             res = plugin.update_incident_card(channel, cfg, receipt=rcpt, card_spec=spec)
             raw_status = str(getattr(res, "status", "failed") or "failed").lower()
             safe_reason = sanitize_secret_text(getattr(res, "reason", ""), max_len=500, extra_secrets=extra_secrets)
+            raw_meta_updates = getattr(res, "meta_updates", None)
+            if isinstance(raw_meta_updates, dict) and raw_meta_updates:
+                meta_updates = dict(raw_meta_updates)
             if getattr(res, "ok", False) and raw_status == "synced":
                 mapped_status = CardSyncStatus.SYNCED
             elif raw_status == "expired":
@@ -353,6 +362,7 @@ def sync_incident_cards_impl(
             content_hash=spec.content_hash,
             new_status=mapped_status,
             reason=safe_reason,
+            meta_updates=meta_updates,
         )
         if not applied:
             summary["stale_dropped"] += 1
