@@ -647,53 +647,77 @@ def _create_incident_warroom_locked(
             "im_push_error": im_push_err,
         },
     )
+    from apps.notifications.card_sync import enqueue_incident_card_sync
+
+    enqueue_incident_card_sync(incident.id, incident.workspace_id)
     return wr, True
 
 
 def archive_incident_warroom(incident: Incident, *, actor=None, request=None) -> IncidentWarRoom | None:
-    """Archive an active War Room and push a Postmortem quick-link prompt to both IM and Incident timeline."""
-    wr = IncidentWarRoom.objects.select_related("channel").filter(incident=incident).first()
-    if not wr:
-        return None
-    if wr.status != WarRoomStatus.ARCHIVED:
+    """Archive an active War Room atomically and push Postmortem quick-link prompt outside DB locks."""
+    from django.db import transaction
+
+    with transaction.atomic():
+        wr = (
+            IncidentWarRoom.objects.select_for_update()
+            .filter(incident=incident)
+            .first()
+        )
+        if not wr:
+            return None
+        if wr.status == WarRoomStatus.ARCHIVED:
+            return wr
+        meta = dict(wr.meta or {})
+        meta.pop("scheduled_archive_at", None)
         wr.status = WarRoomStatus.ARCHIVED
         wr.archived_at = timezone.now()
-        wr.save(update_fields=["status", "archived_at"])
-
-        pm_url = build_web_url(f"/bubusentry/postmortems?incident_id={incident.id}", request=request)
-        actor_name = (getattr(actor, "name", "") or actor.username) if actor else "system"
-
-        arch_ok, arch_err, arch_status = _unpack_announcement_result(
-            _dispatch_warroom_im_announcement(
-                wr.channel,
-                incident,
-                wr,
-                kind="archived",
-                actor_name=actor_name,
-                request=request,
-                postmortem_url=pm_url,
-            )
-        )
-        meta = dict(wr.meta or {})
-        meta["archive_push_ok"] = arch_ok
-        meta["archive_push_status"] = arch_status
-        meta["archive_push_error"] = arch_err
+        wr.scheduled_archive_at = None
         wr.meta = meta
-        wr.save(update_fields=["meta"])
+        wr.save(update_fields=["status", "archived_at", "scheduled_archive_at", "meta"])
+        channel_id = wr.channel_id
 
-        IncidentTimeline.objects.create(
-            incident=incident,
-            actor_type=TimelineActorType.USER if actor else TimelineActorType.SYSTEM,
-            actor=actor if actor and getattr(actor, "is_authenticated", False) else None,
+    channel = NotificationChannel.objects.filter(pk=channel_id).first() if channel_id else None
+    pm_url = build_web_url(f"/bubusentry/postmortems?incident_id={incident.id}", request=request)
+    actor_name = (getattr(actor, "name", "") or actor.username) if actor else "system"
+
+    arch_ok, arch_err, arch_status = _unpack_announcement_result(
+        _dispatch_warroom_im_announcement(
+            channel,
+            incident,
+            wr,
+            kind="archived",
             actor_name=actor_name,
-            event_type=TimelineEventType.WARROOM_ARCHIVED,
-            content=f"作战室「{wr.chat_name}」已归档。请及时开展故障复盘：{pm_url}",
-            meta={
-                "warroom_id": wr.id,
-                "postmortem_url": pm_url,
-                "archive_push_ok": arch_ok,
-                "archive_push_status": arch_status,
-                "archive_push_error": arch_err,
-            },
+            request=request,
+            postmortem_url=pm_url,
         )
+    )
+    with transaction.atomic():
+        locked = IncidentWarRoom.objects.select_for_update().filter(pk=wr.pk).first()
+        if locked is not None:
+            m2 = dict(locked.meta or {})
+            m2["archive_push_ok"] = arch_ok
+            m2["archive_push_status"] = arch_status
+            m2["archive_push_error"] = arch_err
+            locked.meta = m2
+            locked.save(update_fields=["meta"])
+            wr = locked
+
+    IncidentTimeline.objects.create(
+        incident=incident,
+        actor_type=TimelineActorType.USER if actor else TimelineActorType.SYSTEM,
+        actor=actor if actor and getattr(actor, "is_authenticated", False) else None,
+        actor_name=actor_name,
+        event_type=TimelineEventType.WARROOM_ARCHIVED,
+        content=f"作战室「{wr.chat_name}」已归档。请及时开展故障复盘：{pm_url}",
+        meta={
+            "warroom_id": wr.id,
+            "postmortem_url": pm_url,
+            "archive_push_ok": arch_ok,
+            "archive_push_status": arch_status,
+            "archive_push_error": arch_err,
+        },
+    )
+    from apps.notifications.card_sync import enqueue_incident_card_sync
+
+    enqueue_incident_card_sync(incident.id, incident.workspace_id)
     return wr

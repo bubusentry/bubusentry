@@ -63,6 +63,12 @@ def _actor_name(actor) -> str:
     return getattr(actor, "name", "") or actor.username
 
 
+def _enqueue_card_sync(incident: Incident) -> None:
+    from apps.notifications.card_sync import enqueue_incident_card_sync
+
+    enqueue_incident_card_sync(incident.id, incident.workspace_id)
+
+
 def ack_incident(incident: Incident, actor, comment: str = "") -> Incident:
     """Acknowledge a triggered Incident (stops future escalation steps & records MTTA)."""
     svc = _svc()
@@ -115,6 +121,7 @@ def ack_incident(incident: Incident, actor, comment: str = "") -> Incident:
             content=comment or f"{actor_label} 已认领接手故障单",
         )
         transaction.on_commit(lambda i=locked: svc._broadcast_incident(i, "incident.updated"))
+        _enqueue_card_sync(locked)
         svc._emit_incident_outbound(locked, "incident.acknowledged", actor=actor, meta={"comment": comment})
         transaction.on_commit(
             lambda iid=locked.id, al=actor_label, cm=comment: svc._dispatch_lifecycle_notification(
@@ -179,6 +186,10 @@ def reassign_incident(
             },
         )
         transaction.on_commit(lambda i=locked: svc._broadcast_incident(i, "incident.updated"))
+        _enqueue_card_sync(locked)
+        from .warroom_linkage import enqueue_warroom_member_sync
+
+        enqueue_warroom_member_sync(locked.id, reason="reassign")
         svc._emit_incident_outbound(
             locked,
             "incident.reassigned",
@@ -279,6 +290,10 @@ def resolve_incident(
         )
 
         transaction.on_commit(lambda i=incident: svc._broadcast_incident(i, "incident.resolved"))
+        _enqueue_card_sync(incident)
+        from .warroom_linkage import enqueue_incident_resolved_warroom_linkage
+
+        enqueue_incident_resolved_warroom_linkage(incident.id)
         svc._emit_incident_outbound(
             incident,
             "incident.resolved",
@@ -413,6 +428,7 @@ def update_incident_details(
                 )
             if broadcast:
                 transaction.on_commit(lambda i=incident: svc._broadcast_incident(i, "incident.updated"))
+            _enqueue_card_sync(incident)
 
     return incident
 
@@ -467,6 +483,7 @@ def snooze_incident(incident: Incident, actor, minutes: int = 120, comment: str 
             meta={"minutes": minutes, "snoozed_until": until.isoformat()},
         )
         transaction.on_commit(lambda i=locked: svc._broadcast_incident(i, "incident.updated"))
+        _enqueue_card_sync(locked)
         svc._emit_incident_outbound(
             locked,
             "incident.snoozed",
@@ -516,6 +533,7 @@ def _wake_incident_core(
             content=comment or (f"{actor_label} 手动恢复故障通知" if actor else "暂停窗口到期，自动恢复故障通知"),
         )
         transaction.on_commit(lambda i=locked: svc._broadcast_incident(i, "incident.updated"))
+        _enqueue_card_sync(locked)
         svc._emit_incident_outbound(locked, "incident.woken", actor=actor, meta={"comment": comment})
     return locked, True
 
@@ -556,6 +574,7 @@ def unack_incident(incident: Incident, actor, comment: str = "") -> Incident:
             content=comment or f"{actor_label} 取消认领，故障单退回待认领状态",
         )
         transaction.on_commit(lambda i=locked: svc._broadcast_incident(i, "incident.updated"))
+        _enqueue_card_sync(locked)
         svc._emit_incident_outbound(locked, "incident.unacked", actor=actor, meta={"comment": comment})
     return locked
 
@@ -610,6 +629,10 @@ def reopen_incident(incident: Incident, actor=None, comment: str = "") -> Incide
             content=comment or f"{actor_label} 重新打开已解决的故障单",
         )
         transaction.on_commit(lambda i=locked: svc._broadcast_incident(i, "incident.updated"))
+        _enqueue_card_sync(locked)
+        from .warroom_linkage import enqueue_incident_reopened_warroom_linkage
+
+        enqueue_incident_reopened_warroom_linkage(locked.id)
         svc._emit_incident_outbound(locked, "incident.reopened", actor=actor, meta={"comment": comment})
         if locked.escalation_policy_id or locked.routing_rule_id:
             svc._enqueue_incident_initial_dispatch(locked, wait_seconds=0)

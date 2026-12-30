@@ -949,23 +949,15 @@ class IncidentWarRoom(models.Model):
     chat_name = models.CharField(max_length=160, verbose_name="作战群名称")
     join_url = models.CharField(max_length=512, blank=True, default="", verbose_name="快速进群链接")
     status = models.CharField(
-        max_length=16,
-        choices=WarRoomStatus.choices,
-        default=WarRoomStatus.ACTIVE,
-        db_index=True,
-        verbose_name="作战室状态",
+        max_length=16, choices=WarRoomStatus.choices, default=WarRoomStatus.ACTIVE, db_index=True, verbose_name="作战室状态"
     )
     member_user_ids = models.JSONField(default=list, blank=True, verbose_name="拉群成员用户 ID 列表")
     meta = models.JSONField(default=dict, blank=True, verbose_name="扩展元数据")
     created_by = models.ForeignKey(
-        settings.AUTH_USER_MODEL,
-        on_delete=models.SET_NULL,
-        null=True,
-        blank=True,
-        related_name="created_war_rooms",
-        verbose_name="创建人",
+        settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, blank=True, related_name="created_war_rooms", verbose_name="创建人"
     )
     created_at = models.DateTimeField(auto_now_add=True, verbose_name="创建时间")
+    scheduled_archive_at = models.DateTimeField(null=True, blank=True, db_index=True, verbose_name="计划自动归档时间")
     archived_at = models.DateTimeField(null=True, blank=True, verbose_name="归档时间")
 
     class Meta:
@@ -973,6 +965,7 @@ class IncidentWarRoom(models.Model):
         verbose_name = "故障专属作战室"
         verbose_name_plural = verbose_name
         ordering = ("-created_at",)
+        indexes = [models.Index(fields=["status", "scheduled_archive_at"], name="idx_wr_status_sched_arch")]
 
     def __str__(self) -> str:
         return f"WarRoom<{self.chat_name}> ({self.status})"

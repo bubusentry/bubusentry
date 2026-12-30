@@ -298,6 +298,10 @@ CELERY_BEAT_SCHEDULE = {
         "task": "apps.pipeline.tasks.recover_due_escalations",
         "schedule": 30.0,
     },
+    "bubusentry-archive-due-warrooms": {
+        "task": "apps.pipeline.tasks.archive_due_warrooms",
+        "schedule": 300.0,
+    },
     "bubusentry-recover-pending-workflows": {
         "task": "apps.workflows.tasks.recover_pending_workflows",
         "schedule": 60.0,

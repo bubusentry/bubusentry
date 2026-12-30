@@ -200,35 +200,34 @@ def _extract_cmdb_summary(labels: dict[str, Any] | None, *, max_items: int = 6) 
 
 
 def _find_recent_change(incident, *, window_minutes: int, now) -> CardChangeSummary | None:
-    from apps.incidents.models import ChangeEvent
+    """Reuse authoritative `correlate_changes_for_incident` and accept only high/medium matches (P2-2)."""
+    from apps.incidents.insights import correlate_changes_for_incident
 
-    labels = incident.labels_json if isinstance(incident.labels_json, dict) else {}
-    service = str(labels.get("service") or labels.get("cmdb_app") or labels.get("app") or "").strip()
-    env = str(labels.get("env") or labels.get("cmdb_env") or "").strip()
-    anchor = incident.triggered_at or now
-    since = anchor - timedelta(minutes=window_minutes)
-    qs = ChangeEvent.objects.filter(
-        workspace_id=incident.workspace_id,
-        occurred_at__gte=since,
-        occurred_at__lte=now,
+    corr = correlate_changes_for_incident(
+        incident,
+        window_before_minutes=window_minutes,
+        window_after_minutes=0,
+        limit=5,
     )
-    if service:
-        qs = qs.filter(service=service)
-    if env:
-        qs = qs.filter(env=env)
-    ev = qs.order_by("-occurred_at", "-id").first()
-    if ev is None:
+    items = corr.get("results") if isinstance(corr, dict) else []
+    best = next(
+        (item for item in (items or []) if item.get("match_level") in ("high", "medium")),
+        None,
+    )
+    if best is None:
         return None
+    occ = best.get("occurred_at")
+    occ_iso = occ.isoformat() if hasattr(occ, "isoformat") else str(occ or "")
     return CardChangeSummary(
-        change_id=ev.id,
-        title=str(ev.title or "")[:160],
-        change_type=str(ev.change_type or ""),
-        service=str(ev.service or ""),
-        env=str(ev.env or ""),
-        version=str(ev.version or ""),
-        operator=str(ev.operator or ""),
-        occurred_at=ev.occurred_at.isoformat() if ev.occurred_at else "",
-        external_url=str(ev.external_url or ""),
+        change_id=int(best["id"]),
+        title=str(best.get("title") or "")[:160],
+        change_type=str(best.get("change_type") or ""),
+        service=str(best.get("service") or ""),
+        env=str(best.get("env") or ""),
+        version=str(best.get("version") or ""),
+        operator=str(best.get("operator") or ""),
+        occurred_at=occ_iso,
+        external_url=str(best.get("external_url") or ""),
     )
 
 
