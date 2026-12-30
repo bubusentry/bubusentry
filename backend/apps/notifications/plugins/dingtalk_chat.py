@@ -18,7 +18,7 @@ import requests
 
 from apps.common.secrets import sanitize_secret_text
 from apps.notifications.card_spec import IncidentCardSpec
-from apps.notifications.models import get_users_external_ids_ordered
+from apps.notifications.models import get_users_external_id_map, get_users_external_ids_ordered
 
 from .base import CardUpdateResult, WarRoomGroupResult, WarRoomLifecycleResult, WarRoomMemberSyncResult
 from .dingtalk_card import (
@@ -86,16 +86,24 @@ def create_dingtalk_scenegroup_via_api(
         )
 
     member_uids = [u.id for u in (members or []) if getattr(u, "id", None) is not None]
-    all_user_ids = get_users_external_ids_ordered(member_uids, identity_provider or "dingtalk")
-    if not all_user_ids:
+    ext_map = get_users_external_id_map(member_uids, identity_provider or "dingtalk")
+    bound_pairs: list[tuple[int, str]] = []
+    seen_ext: set[str] = set()
+    for uid in member_uids:
+        eid = str(ext_map.get(uid) or "").strip()
+        if eid and eid not in seen_ext:
+            seen_ext.add(eid)
+            bound_pairs.append((uid, eid))
+    if not bound_pairs:
         return WarRoomGroupResult(
             note="钉钉场景群建群需至少 1 名已绑定钉钉 UserID 的成员作为群主，已降级为本地绑定模式。",
             remote_created=False,
         )
-    user_ids = all_user_ids[:100]
+    batch_pairs = bound_pairs[:100]
+    user_ids = [eid for _, eid in batch_pairs]
     trunc_hint = (
-        f"（受平台单次建群上限限制，已拉入前 100/{len(all_user_ids)} 名成员）"
-        if len(all_user_ids) > 100
+        f"（受平台单次建群上限限制，已拉入前 100/{len(bound_pairs)} 名成员）"
+        if len(bound_pairs) > 100
         else ""
     )
 
@@ -132,11 +140,16 @@ def create_dingtalk_scenegroup_via_api(
             or ""
         ).strip()
         if resp.status_code == 200 and conv_id and body.get("success") is not False:
+            confirmed_uids = [uid for uid, _ in batch_pairs]
+            confirmed_set = set(confirmed_uids)
+            skipped_uids = [uid for uid in member_uids if uid not in confirmed_set]
             return WarRoomGroupResult(
                 chat_id=conv_id,
                 join_url="",
                 note=f"已通过钉钉场景群 API 自动拉起专属作战群{trunc_hint}",
                 remote_created=True,
+                confirmed_member_user_ids=confirmed_uids,
+                skipped_member_user_ids=skipped_uids,
             )
         safe_msg = sanitize_secret_text(body or resp.status_code, max_len=300, extra_secrets=secrets_list)
         return WarRoomGroupResult(
@@ -168,12 +181,14 @@ def sync_dingtalk_scenegroup_members_via_api(
             ok=False, status="skipped", skipped_count=len(members or []), reason="缺少钉钉群 openConversationId"
         )
     member_uids = [u.id for u in (members or []) if getattr(u, "id", None) is not None]
-    ext_ids = get_users_external_ids_ordered(member_uids, identity_provider or "dingtalk")
-    if not ext_ids:
+    ext_map = get_users_external_id_map(member_uids, identity_provider or "dingtalk")
+    bound_pairs: list[tuple[int, str]] = [(uid, ext_map[uid]) for uid in member_uids if ext_map.get(uid)]
+    if not bound_pairs:
         return WarRoomMemberSyncResult(
             ok=False,
             status="skipped",
             skipped_count=len(member_uids),
+            skipped_user_ids=list(member_uids),
             reason="待补拉成员均未绑定钉钉 UserID",
         )
 
@@ -183,7 +198,11 @@ def sync_dingtalk_scenegroup_members_via_api(
     secrets_list = [*(extra_secrets or []), client_secret]
     if not (client_id and client_secret):
         return WarRoomMemberSyncResult(
-            ok=False, status="failed", skipped_count=len(member_uids), reason="钉钉 Stream 插件缺少 client_id / client_secret"
+            ok=False,
+            status="failed",
+            skipped_count=len(member_uids),
+            skipped_user_ids=list(member_uids),
+            reason="钉钉 Stream 插件缺少 client_id / client_secret",
         )
 
     getter = token_getter or (lambda b, cid, csec: get_dingtalk_access_token(b, cid, csec, post_fn=post_fn))
@@ -193,25 +212,29 @@ def sync_dingtalk_scenegroup_members_via_api(
             ok=False,
             status="failed",
             skipped_count=len(member_uids),
+            skipped_user_ids=list(member_uids),
             reason=sanitize_secret_text(err or "钉钉鉴权失败", max_len=300, extra_secrets=secrets_list),
         )
     secrets_list.append(token)
     do_post = post_fn or requests.post
 
-    added_total = 0
+    confirmed_uids: list[int] = []
     errors: list[str] = []
-    for offset in range(0, len(ext_ids), 50):
-        batch = ext_ids[offset : offset + 50]
+    for offset in range(0, len(bound_pairs), 50):
+        batch_pairs = bound_pairs[offset : offset + 50]
+        batch_ids = [eid for _, eid in batch_pairs]
         try:
             resp = do_post(
                 f"{api_base}/v1.0/im/sceneGroup/member/add",
                 headers={"x-acs-dingtalk-access-token": token, "Content-Type": "application/json"},
-                json={"open_conversation_id": clean_chat, "user_ids": batch},
+                json={"open_conversation_id": clean_chat, "user_ids": batch_ids},
                 timeout=(3.0, 8.0),
             )
             body = _safe_resp_json(resp) or {}
             if resp.status_code == 200 and body.get("success") is not False and not body.get("code"):
-                added_total += len(batch)
+                for uid, _ in batch_pairs:
+                    if uid not in confirmed_uids:
+                        confirmed_uids.append(uid)
             else:
                 errors.append(
                     sanitize_secret_text(
@@ -223,12 +246,16 @@ def sync_dingtalk_scenegroup_members_via_api(
         except Exception as exc:
             errors.append(sanitize_secret_text(exc, max_len=200, extra_secrets=secrets_list))
 
-    if added_total > 0:
+    confirmed_set = set(confirmed_uids)
+    skipped_uids = [uid for uid in member_uids if uid not in confirmed_set]
+    if confirmed_uids:
         return WarRoomMemberSyncResult(
             ok=True,
             status="synced",
-            added_count=added_total,
-            skipped_count=max(0, len(member_uids) - added_total),
+            added_count=len(confirmed_uids),
+            skipped_count=len(skipped_uids),
+            confirmed_user_ids=confirmed_uids,
+            skipped_user_ids=skipped_uids,
             reason="; ".join(errors),
         )
     return WarRoomMemberSyncResult(
@@ -236,6 +263,7 @@ def sync_dingtalk_scenegroup_members_via_api(
         status="failed",
         added_count=0,
         skipped_count=len(member_uids),
+        skipped_user_ids=list(member_uids),
         reason="; ".join(errors) or "钉钉场景群补拉成员失败",
     )
 

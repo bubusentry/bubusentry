@@ -74,12 +74,14 @@ class DeliveryTarget:
 
 @dataclass
 class WarRoomGroupResult:
-    """Structured result returned by `plugin.create_warroom_group(...)`."""
+    """Structured result returned by `plugin.create_warroom_group(...)` (S19 / QA19-02)."""
 
     chat_id: str = ""
     join_url: str = ""
     note: str = ""
     remote_created: bool = False
+    confirmed_member_user_ids: list[int] | None = None
+    skipped_member_user_ids: list[int] = field(default_factory=list)
 
 
 @dataclass
@@ -96,12 +98,14 @@ class CardUpdateResult:
 
 @dataclass
 class WarRoomMemberSyncResult:
-    """Structured result returned by `plugin.sync_warroom_members(...)` (S19-01)."""
+    """Structured result returned by `plugin.sync_warroom_members(...)` (S19-01 / QA19-02)."""
 
     ok: bool = False
     status: Literal["synced", "skipped", "failed"] = "skipped"
     added_count: int = 0
     skipped_count: int = 0
+    confirmed_user_ids: list[int] = field(default_factory=list)
+    skipped_user_ids: list[int] = field(default_factory=list)
     reason: str = ""
 
 

@@ -227,11 +227,13 @@ def test_wecom_app_auto_receipt_single_use_72h_and_expired_stop_loss():
         log = dispatch_channel_notification(ch, ctx, incident=inc, recipients=[actor], schedule_retry=False)
 
     assert log.external_message_id == "wx_msg_001"
-    # Security: response_code must NOT be leaked into VIEWER-visible delivery_evidence_json
+    # Security (QA19-01): response_code must NOT be leaked in logs or stored in plaintext
     assert "rc_once_001" not in json.dumps(log.delivery_evidence_json or {})
+    assert "rc_once_001" not in (log.response_body or "")
 
     rcpt = IncidentMessageReceipt.objects.get(channel=ch, external_message_id="wx_msg_001")
-    assert rcpt.meta["response_code"] == "rc_once_001"
+    assert rcpt.meta["response_code"].startswith("enc::")
+    assert "rc_once_001" not in str(rcpt.meta)
     assert rcpt.meta["response_code_used"] is False
 
     # 1) First state transition consumes single-use response_code via update_template_card
