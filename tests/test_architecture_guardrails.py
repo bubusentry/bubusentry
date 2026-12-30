@@ -87,10 +87,6 @@ AUDITED_FILE_LINE_EXEMPTIONS: dict[str, tuple[int, str]] = {
         1059,
         "Declarative Django ORM models; splitting risks circular imports and unnecessary migration churn.",
     ),
-    "apps/notifications/plugins/wecom_aibot.py": (
-        1080,
-        "Self-contained WeCom WS bot plugin; deferred to Sprint 19 rich-card refactor.",
-    ),
 }
 
 
@@ -454,6 +450,9 @@ class TestArchitectureGuardrails:
             "apps/notifications/plugins/feishu_card.py",
             "apps/notifications/plugins/feishu_chat.py",
             "apps/notifications/plugins/feishu_codec.py",
+            "apps/notifications/plugins/wecom_card.py",
+            "apps/notifications/plugins/wecom_chat.py",
+            "apps/notifications/plugins/wecom_aibot_inbound.py",
             "apps/statuspage/serializers.py",
             "apps/statuspage/public_views.py",
             "apps/analytics/aggregation_service.py",
@@ -481,6 +480,11 @@ class TestArchitectureGuardrails:
             "apps/notifications/plugins/feishu_chat.py",
             "apps/notifications/plugins/feishu_codec.py",
             "apps/notifications/plugins/feishu_ws.py",
+            "apps/notifications/plugins/wecom_card.py",
+            "apps/notifications/plugins/wecom_chat.py",
+            "apps/notifications/plugins/wecom_aibot_inbound.py",
+            "apps/notifications/plugins/wecom_app.py",
+            "apps/notifications/plugins/wecom_aibot.py",
             "apps/statuspage/views.py",
             "apps/statuspage/serializers.py",
             "apps/statuspage/public_views.py",

@@ -91,6 +91,7 @@ class CardUpdateResult:
     external_message_id: str = ""
     reason: str = ""
     raw_response: str = ""
+    meta_updates: dict[str, Any] = field(default_factory=dict)
 
 
 @dataclass
@@ -281,6 +282,15 @@ class BaseChannelPlugin(ABC):
             note=f"「{self.manifest.name}」未声明自动建群能力且未配置绑定群聊，已创建站内作战室并推送至渠道默认目标",
             remote_created=False,
         )
+
+    def extract_receipt_meta(
+        self,
+        result,
+        target_snapshot: dict[str, Any] | None = None,
+    ) -> dict[str, Any]:
+        """Extract optional non-sensitive plugin receipt metadata for `IncidentMessageReceipt.meta`."""
+        raw = getattr(result, "receipt_meta", None)
+        return dict(raw) if isinstance(raw, dict) else {}
 
     def update_incident_card(
         self,

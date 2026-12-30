@@ -42,6 +42,7 @@ class NotificationResult:
     delivery_status: str = ""  # Optional explicit override: accepted / success / failed / unknown
     external_message_id: str = ""
     evidence: dict[str, Any] = field(default_factory=dict)
+    receipt_meta: dict[str, Any] = field(default_factory=dict)
 
 
 class BaseNotifier(ABC):

@@ -26,6 +26,7 @@ from apps.common.secrets import sanitize_secret_text
 from apps.notifications.card_spec import (
     IncidentCardSpec,
     build_incident_card_spec_from_context,
+    list_workspace_reassign_candidates,
 )
 from apps.notifications.notifiers.base import NotificationResult, render_template
 
@@ -98,33 +99,6 @@ def _format_duration_cn(seconds: int | None) -> str:
         return f"{mins}m {rem}s" if rem else f"{mins}m"
     hours, rem_m = divmod(mins, 60)
     return f"{hours}h {rem_m}m" if rem_m else f"{hours}h"
-
-
-def list_workspace_reassign_candidates(workspace_id: int, *, limit: int = 20) -> list[dict[str, str]]:
-    """Return active workspace MEMBER+ users only (never VIEWER or cross-workspace users)."""
-    from apps.workspace.models import WORKSPACE_ROLE_RANK, WorkspaceMember, WorkspaceRole
-
-    min_rank = WORKSPACE_ROLE_RANK[WorkspaceRole.MEMBER]
-    allowed_roles = [role for role, rank in WORKSPACE_ROLE_RANK.items() if rank >= min_rank]
-    members = (
-        WorkspaceMember.objects.select_related("user")
-        .filter(
-            workspace_id=workspace_id,
-            role_code__in=allowed_roles,
-            user__is_active=True,
-        )
-        .order_by("user_id")[:limit]
-    )
-    out: list[dict[str, str]] = []
-    seen: set[int] = set()
-    for m in members:
-        u = m.user
-        if not u or u.id in seen:
-            continue
-        seen.add(u.id)
-        label = (getattr(u, "name", "") or u.username or f"User#{u.id}")[:40]
-        out.append({"user_id": str(u.id), "label": label})
-    return out
 
 
 def build_feishu_card_from_spec(

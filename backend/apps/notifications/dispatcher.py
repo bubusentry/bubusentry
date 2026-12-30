@@ -436,6 +436,7 @@ def dispatch_channel_notification(
                 or recv_type in ("open_id", "user_id")
             )
             target_id = str(snap_dict.get("receive_id") or snap_dict.get("chat_id") or recipient_str or "")
+            receipt_meta = plugin.extract_receipt_meta(result, snap_dict)
             record_incident_message_receipt(
                 incident=incident,
                 channel=channel,
@@ -445,6 +446,7 @@ def dispatch_channel_notification(
                 chat_id="" if is_user_target else target_id,
                 recipient_external_id=target_id if is_user_target else "",
                 notification_log=log,
+                meta=receipt_meta if isinstance(receipt_meta, dict) else None,
             )
         except Exception:
             logger.warning(

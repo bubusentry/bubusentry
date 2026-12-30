@@ -23,7 +23,6 @@ from apps.common.secrets import sanitize_secret_text
 from apps.notifications.models import (
     NotificationChannelType,
     get_users_external_id_map,
-    get_users_external_ids_ordered,
 )
 from apps.notifications.notifiers.base import NotificationResult, render_template
 from apps.notifications.notifiers.providers import WeComAppNotifier
@@ -31,11 +30,24 @@ from apps.notifications.wecom_crypto import decrypt_wecom_message, verify_wecom_
 
 from .base import (
     CallbackActionIntent,
+    CardUpdateResult,
     ChannelPluginManifest,
     ConfigFieldSpec,
     DeliveryTarget,
     StatelessNotifierPlugin,
     WarRoomGroupResult,
+    WarRoomLifecycleResult,
+    WarRoomMemberSyncResult,
+)
+from .wecom_card import (
+    build_wecom_template_card_from_spec,
+    parse_wecom_xml_card_action,
+)
+from .wecom_chat import (
+    create_wecom_appchat_via_api,
+    rename_wecom_appchat_via_api,
+    sync_wecom_appchat_members_via_api,
+    update_wecom_template_card_via_api,
 )
 
 logger = logging.getLogger(__name__)
@@ -61,8 +73,11 @@ class WeComAppPlugin(StatelessNotifierPlugin):
             "push_card",
             "http_callback",
             "bidirectional_action",
+            "card_update",
             "warroom",
             "warroom_create_group",
+            "warroom_sync_members",
+            "warroom_rename_group",
         ],
         config_schema=[
             ConfigFieldSpec(key="corp_id", label="CorpID", required=True, col_span=12),
@@ -107,72 +122,63 @@ class WeComAppPlugin(StatelessNotifierPlugin):
         chat_name: str,
         members: list[Any],
     ) -> WarRoomGroupResult:
-        corp_id = str(config.get("corp_id") or "").strip()
-        corp_secret = str(config.get("corp_secret") or "").strip()
-        extra_secrets = self.sensitive_values_from_config(config)
-        if not (corp_id and corp_secret):
-            return WarRoomGroupResult(
-                note="企微自建应用缺少 corp_id 或 corp_secret，无法自动建群",
-                remote_created=False,
-            )
-
-        member_uids = [u.id for u in (members or []) if getattr(u, "id", None) is not None]
-        all_userlist = get_users_external_ids_ordered(member_uids, self.identity_provider() or "wecom")
-        userlist = all_userlist[:30]
-        trunc_hint = (
-            f"（受平台单次建群上限限制，已拉入前 30/{len(all_userlist)} 名成员）"
-            if len(all_userlist) > 30
-            else ""
+        return create_wecom_appchat_via_api(
+            config,
+            chat_name=chat_name,
+            members=members,
+            identity_provider=self.identity_provider() or "wecom",
+            extra_secrets=self.sensitive_values_from_config(config),
+            post_fn=requests.post,
         )
-        if len(userlist) < 2:
-            return WarRoomGroupResult(
-                note=(
-                    f"企微自建应用建群需至少 2 名已绑定企微 UserID 的故障成员"
-                    f"（当前仅找到 {len(userlist)} 名），已降级为本地绑定模式"
-                ),
-                remote_created=False,
-            )
 
-        try:
-            access_token = WeComAppNotifier.fetch_access_token(corp_id, corp_secret)
-        except Exception as exc:
-            safe_exc = sanitize_secret_text(exc, max_len=300, extra_secrets=extra_secrets)
-            return WarRoomGroupResult(
-                note=f"企微获取 access_token 失败（已降级为本地绑定模式）：{safe_exc}",
-                remote_created=False,
-            )
+    def update_incident_card(
+        self,
+        channel,
+        config: dict[str, Any],
+        *,
+        receipt,
+        card_spec,
+    ) -> CardUpdateResult:
+        return update_wecom_template_card_via_api(
+            config,
+            receipt=receipt,
+            card_spec=card_spec,
+            extra_secrets=self.sensitive_values_from_config(config),
+            post_fn=requests.post,
+        )
 
-        try:
-            c_resp = requests.post(
-                "https://qyapi.weixin.qq.com/cgi-bin/appchat/create",
-                params={"access_token": access_token},
-                json={"name": chat_name[:50], "owner": userlist[0], "userlist": userlist},
-                timeout=(3.0, 8.0),
-            )
-            c_data = c_resp.json() if c_resp.content else {}
-            if c_data.get("errcode") == 0 and c_data.get("chatid"):
-                return WarRoomGroupResult(
-                    chat_id=str(c_data["chatid"]),
-                    join_url="",
-                    note=f"已通过企业微信自建应用自动拉起专属作战群{trunc_hint}",
-                    remote_created=True,
-                )
-            safe_msg = sanitize_secret_text(
-                c_data if isinstance(c_data, dict) and c_data else c_resp.status_code,
-                max_len=300,
-                extra_secrets=[*extra_secrets, access_token],
-            )
-            return WarRoomGroupResult(
-                note=f"企微建群未成功（未外发至默认收件人，仅保留站内作战室）：{safe_msg}",
-                remote_created=False,
-            )
-        except Exception as exc:
-            safe_exc = sanitize_secret_text(exc, max_len=300, extra_secrets=[*extra_secrets, access_token])
-            logger.info("WeCom App warroom group creation failed: %s", safe_exc)
-            return WarRoomGroupResult(
-                note=f"远端建群超时或受限（未外发至默认收件人，仅保留站内作战室）：{safe_exc}",
-                remote_created=False,
-            )
+    def sync_warroom_members(
+        self,
+        channel,
+        config: dict[str, Any],
+        *,
+        chat_id: str,
+        members: list[Any],
+    ) -> WarRoomMemberSyncResult:
+        return sync_wecom_appchat_members_via_api(
+            config,
+            chat_id=chat_id,
+            members=members,
+            identity_provider=self.identity_provider() or "wecom",
+            extra_secrets=self.sensitive_values_from_config(config),
+            post_fn=requests.post,
+        )
+
+    def rename_warroom_group(
+        self,
+        channel,
+        config: dict[str, Any],
+        *,
+        chat_id: str,
+        new_name: str,
+    ) -> WarRoomLifecycleResult:
+        return rename_wecom_appchat_via_api(
+            config,
+            chat_id=chat_id,
+            new_name=new_name,
+            extra_secrets=self.sensitive_values_from_config(config),
+            post_fn=requests.post,
+        )
 
     def build_delivery_snapshot(
         self,
@@ -311,7 +317,12 @@ class WeComAppPlugin(StatelessNotifierPlugin):
                     success=False,
                     error="企微自建应用未解析到已绑定接收人且渠道未配置显式默认接收人（default_touser），已拒绝发送。",
                 )
-            exec_cfg = {**config, "_pinned_touser": pinned_touser, "default_touser": pinned_touser}
+            exec_cfg = {
+                **config,
+                "_pinned_touser": pinned_touser,
+                "default_touser": pinned_touser,
+                "_plugin_capabilities": self.manifest.capabilities,
+            }
             return super().send(
                 channel=channel,
                 config=exec_cfg,
@@ -321,7 +332,7 @@ class WeComAppPlugin(StatelessNotifierPlugin):
             )
         return super().send(
             channel=channel,
-            config=config,
+            config={**config, "_plugin_capabilities": self.manifest.capabilities},
             context=context,
             recipients=recipients,
             template_override=template_override,
@@ -518,17 +529,18 @@ class WeComAppPlugin(StatelessNotifierPlugin):
             )
 
         event = (inner.findtext("Event") or "").strip()
-        event_key = (inner.findtext("EventKey") or "").strip()
+        action_key = parse_wecom_xml_card_action(inner)
         from_user = (inner.findtext("FromUserName") or "").strip()
         response_code = (inner.findtext("ResponseCode") or "").strip()
+        task_id = (inner.findtext("TaskId") or "").strip()
 
-        if event == "template_card_event" and ":" in event_key:
+        if event == "template_card_event" and action_key:
             return CallbackActionIntent(
                 kind="card_action",
-                action_key=event_key,
+                action_key=action_key,
                 external_user_id=from_user,
                 source_label="企微卡片",
-                post_action_meta={"response_code": response_code},
+                post_action_meta={"response_code": response_code, "task_id": task_id},
             )
 
         return CallbackActionIntent(
@@ -548,7 +560,34 @@ class WeComAppPlugin(StatelessNotifierPlugin):
     ) -> tuple[int, Any, str]:
         if intent.kind == "card_action" and outcome.get("ok"):
             response_code = str(intent.post_action_meta.get("response_code") or "").strip()
+            task_id = str(intent.post_action_meta.get("task_id") or "").strip()
             status_text = str(outcome.get("status_text") or "").strip()
             if response_code and status_text:
-                WeComAppNotifier.update_card_status(config, response_code, status_text)
+                refreshed_card: dict[str, Any] | None = None
+                inc_id = outcome.get("incident_id")
+                if inc_id and channel is not None:
+                    try:
+                        from apps.incidents.models import Incident
+                        from apps.notifications.card_spec import build_incident_card_spec
+
+                        inc = (
+                            Incident.objects.select_related("workspace", "assignee", "team")
+                            .filter(pk=int(inc_id), workspace_id=channel.workspace_id)
+                            .first()
+                        )
+                        if inc is not None:
+                            spec = build_incident_card_spec(
+                                inc,
+                                channel_config=config,
+                                capabilities=self.manifest.capabilities,
+                            )
+                            refreshed_card = build_wecom_template_card_from_spec(spec, task_id=task_id)
+                    except Exception:
+                        logger.debug("Fallback to button replace_name for WeCom callback", exc_info=True)
+                if refreshed_card is not None:
+                    WeComAppNotifier.update_card_status(
+                        config, response_code, status_text, template_card=refreshed_card
+                    )
+                else:
+                    WeComAppNotifier.update_card_status(config, response_code, status_text)
         return 200, "success", "text/plain"

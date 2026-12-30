@@ -16,12 +16,8 @@ import asyncio
 import json
 import logging
 import time
-import uuid
 from typing import Any
 
-from django.utils import timezone
-
-from application.url_utils import build_web_url
 from apps.notifications.models import (
     ChannelGatewayState,
     GatewayCommandStatus,
@@ -31,7 +27,7 @@ from apps.notifications.models import (
     get_users_external_id_map,
     get_users_external_ids_ordered,
 )
-from apps.notifications.notifiers.base import NotificationResult, render_template
+from apps.notifications.notifiers.base import NotificationResult
 from apps.pipeline.locks import sqlite_write_lock
 
 from .base import (
@@ -43,9 +39,17 @@ from .base import (
 from .inbound import (
     claim_pending_commands,
     complete_outbound_command,
-    handle_incident_card_action,
-    record_discovered_session,
     update_gateway_state,
+)
+from .wecom_aibot_inbound import (
+    handle_wecom_aibot_event_callback,
+    handle_wecom_aibot_msg_callback,
+)
+from .wecom_card import (  # noqa: F401 - re-exported for caller/test compatibility
+    WECOM_ERROR_HINTS,
+    build_wecom_aibot_frame,
+    build_wecom_aibot_send_body,
+    format_wecom_error,
 )
 
 logger = logging.getLogger(__name__)
@@ -53,131 +57,6 @@ logger = logging.getLogger(__name__)
 DEFAULT_WECOM_WS_URL = "wss://openws.work.weixin.qq.com"
 HEARTBEAT_INTERVAL_SECONDS = 30
 OUTBOX_POLL_INTERVAL_SECONDS = 0.4
-
-WECOM_ERROR_HINTS: dict[int, str] = {
-    846601: "机器人未开启长连接模式（请在企微管理后台切换为 API 长连接模式）",
-    846607: "发送命中限制（企微要求必须先有用户在该群/单聊中给机器人发过消息，或已触发频控 30条/分钟）",
-    846609: "机器人未完成长连接订阅 (aibot_subscribe)",
-    853000: "无效的 BotID 或 Secret，请核对企微长连接凭证",
-    93019: "不合法的机器人 ID",
-}
-
-
-def format_wecom_error(errcode: int, errmsg: str) -> str:
-    hint = WECOM_ERROR_HINTS.get(errcode)
-    if hint:
-        return f"[{errcode}] {hint} ({errmsg})"
-    return f"[{errcode}] {errmsg or 'unknown error'}"
-
-
-def build_wecom_aibot_send_body(
-    config: dict[str, Any],
-    context: dict[str, Any],
-    recipients_wecom_ids: list[str] | None = None,
-    template_override: str = "",
-) -> tuple[str, int, dict[str, Any], str]:
-    """
-    Build official `aibot_send_msg` body (`chatid`, `chat_type`, `msgtype`, payload).
-    Returns (chatid, chat_type, body_dict, error_message).
-    """
-    chat_type = int(config.get("chat_type") or 2)
-    chatid = str(config.get("chatid") or "").strip()
-
-    # For single chat (chat_type=1), allow recipient's bound wecom_userid when chatid is not pinned
-    if chat_type == 1 and not chatid and recipients_wecom_ids:
-        chatid = recipients_wecom_ids[0]
-
-    if not chatid:
-        return (
-            "",
-            chat_type,
-            {},
-            "未配置目标会话 chatid（请先启动长连接网关并在企微群/私聊给机器人发一条消息以自动发现，或手动填写）",
-        )
-
-    msg_mode = str(config.get("msg_mode") or "markdown").strip()
-    inc = context.get("incident") or {}
-
-    if msg_mode == "template_card":
-        incident_id = inc.get("id", 0)
-        event_type = str(context.get("event_type") or "incident.triggered")
-        is_status_update = event_type in ("incident.acknowledged", "incident.resolved")
-        detail_url = context.get("detail_url", "") or build_web_url("/bubusentry/incidents")
-        task_id = f"ah-aibot-{incident_id}-{int(time.time())}-{uuid.uuid4().hex[:6]}"
-        prefix = (
-            "✅ 已认领"
-            if event_type == "incident.acknowledged"
-            else "🎉 已恢复"
-            if event_type == "incident.resolved"
-            else str(inc.get("severity", "P2"))
-        )
-        card: dict[str, Any] = {
-            "card_type": "text_notice" if (is_status_update or not incident_id) else "button_interaction",
-            "source": {"desc": f"BubuSentry · {prefix}"},
-            "main_title": {
-                "title": f"[{prefix}] {str(inc.get('title', 'BubuSentry 告警'))[:40]}",
-                "desc": f"单号 {inc.get('incident_no', '-')}",
-            },
-            "sub_title_text": (
-                str(context.get("action_comment") or "")[:110]
-                if is_status_update
-                else (str(inc.get("description", ""))[:110] or "请尽快认领处置")
-            ),
-            "horizontal_content_list": [
-                {
-                    "keyname": "处理人" if is_status_update else "值班负责人",
-                    "value": str(context.get("actor_name") or context.get("assignee_name", "待认领"))[:32],
-                },
-                {"keyname": "关联告警数", "value": str(inc.get("alert_count", 1))},
-                {
-                    "keyname": "耗时" if is_status_update else "升级阶梯",
-                    "value": (
-                        f"MTTR {inc.get('mttr_seconds')}s"
-                        if event_type == "incident.resolved" and inc.get("mttr_seconds") is not None
-                        else f"MTTA {inc.get('mtta_seconds')}s"
-                        if event_type == "incident.acknowledged" and inc.get("mtta_seconds") is not None
-                        else f"L{inc.get('current_escalation_level', 1)}"
-                    ),
-                },
-            ],
-            "card_action": {"type": 1, "url": detail_url},
-        }
-        if incident_id and not is_status_update:
-            card["task_id"] = task_id
-            card["button_list"] = [
-                {"text": "认领接手", "style": 1, "key": f"ack:{incident_id}"},
-                {"text": "标记解决", "style": 2, "key": f"resolve:{incident_id}"},
-            ]
-        body = {
-            "chatid": chatid,
-            "chat_type": chat_type,
-            "msgtype": "template_card",
-            "template_card": card,
-        }
-    else:
-        content = render_template(template_override, context)
-        # Official limit: markdown.content <= 20480 bytes UTF-8
-        content_bytes = content.encode("utf-8")
-        if len(content_bytes) > 20000:
-            content = content_bytes[:20000].decode("utf-8", errors="ignore") + "\n..."
-        body = {
-            "chatid": chatid,
-            "chat_type": chat_type,
-            "msgtype": "markdown",
-            "markdown": {"content": content},
-        }
-
-    return chatid, chat_type, body, ""
-
-
-def build_wecom_aibot_frame(cmd: str, body: dict[str, Any] | None = None, req_id: str | None = None) -> dict[str, Any]:
-    frame: dict[str, Any] = {
-        "cmd": cmd,
-        "headers": {"req_id": req_id or uuid.uuid4().hex},
-    }
-    if body is not None:
-        frame["body"] = body
-    return frame
 
 
 class WeComAIBotPlugin(BaseLongConnectionPlugin):
@@ -436,6 +315,7 @@ class WeComAIBotPlugin(BaseLongConnectionPlugin):
             context=context,
             recipients_wecom_ids=wecom_ids,
             template_override=template_override,
+            capabilities=self.manifest.capabilities,
         )
         if err:
             return NotificationResult(success=False, recipient=chatid, error=err)
@@ -886,89 +766,7 @@ class WeComAIBotPlugin(BaseLongConnectionPlugin):
         body: dict[str, Any],
         auto_reply_bind: bool,
     ) -> None:
-        try:
-            # Official doc 101834: callback uses `chattype` ("single" / "group"), also handle numeric fallback
-            chattype_raw = body.get("chattype") if body.get("chattype") is not None else body.get("chat_type")
-            chattype_str = str(chattype_raw or "").lower()
-            from_userid = str((body.get("from") or {}).get("userid") or "").strip()
-            if chattype_str in ("group", "2"):
-                chat_type = 2
-                chat_id = str(body.get("chatid") or body.get("chat_id") or "").strip()
-            else:
-                chat_type = 1
-                chat_id = str(body.get("chatid") or body.get("chat_id") or from_userid).strip()
-
-            if chat_id:
-                await asyncio.to_thread(
-                    record_discovered_session,
-                    channel_id,
-                    chat_id=chat_id,
-                    chat_type=chat_type,
-                    from_user=from_userid,
-                )
-                logger.info(
-                    "[WeComAIBot ch=%s] Discovered session chat_type=%s chat_id=%s from=%s",
-                    channel_id,
-                    chat_type,
-                    chat_id,
-                    from_userid,
-                )
-
-            # Route War Room ChatOps commands when this group is bound to an active IncidentWarRoom
-            msg_text = str((body.get("text") or {}).get("content") or "").strip()
-            if not msg_text and isinstance(body.get("mixed"), dict):
-                parts = [
-                    str((it.get("text") or {}).get("content") or "").strip()
-                    for it in (body["mixed"].get("msg_item") or [])
-                    if isinstance(it, dict) and it.get("msgtype") == "text"
-                ]
-                msg_text = " ".join(p for p in parts if p).strip()
-
-            if chat_id and msg_text:
-                from .base import CallbackActionIntent
-                from .inbound import execute_inbound_intent
-
-                cmd_res = await asyncio.to_thread(
-                    execute_inbound_intent,
-                    channel_id,
-                    self,
-                    CallbackActionIntent(
-                        kind="chatops_command",
-                        chat_id=chat_id,
-                        text=msg_text,
-                        external_user_id=from_userid,
-                        source_label="企微智能机器人群聊指令",
-                    ),
-                )
-                if cmd_res.get("matched") and req_id:
-                    reply_frame = build_wecom_aibot_frame(
-                        "aibot_respond_msg",
-                        req_id=req_id,
-                        body={"msgtype": "markdown", "markdown": {"content": str(cmd_res.get("reply") or "")}},
-                    )
-                    await ws.send(json.dumps(reply_frame, ensure_ascii=False))
-                    return
-
-            if auto_reply_bind and req_id and chat_id:
-                session_kind = "群聊" if chat_type == 2 else "单聊"
-                reply_frame = build_wecom_aibot_frame(
-                    "aibot_respond_msg",
-                    req_id=req_id,
-                    body={
-                        "msgtype": "markdown",
-                        "markdown": {
-                            "content": (
-                                f"**BubuSentry 已识别当前{session_kind}会话**\n"
-                                f"- `chat_type`: `{chat_type}`\n"
-                                f"- `chatid`: `{chat_id}`\n\n"
-                                "请在 BubuSentry「通知渠道」页面下拉选择该会话保存即可开始接收主动告警推送。"
-                            )
-                        },
-                    },
-                )
-                await ws.send(json.dumps(reply_frame, ensure_ascii=False))
-        except Exception:
-            logger.exception("[WeComAIBot ch=%s] Error handling aibot_msg_callback", channel_id)
+        await handle_wecom_aibot_msg_callback(self, channel_id, ws, req_id, body, auto_reply_bind)
 
     async def _handle_event_callback(
         self,
@@ -977,104 +775,4 @@ class WeComAIBotPlugin(BaseLongConnectionPlugin):
         req_id: str | None,
         body: dict[str, Any],
     ) -> None:
-        try:
-            event = body.get("event") or {}
-            event_type = str(event.get("eventtype") or "")
-            from_userid = str((body.get("from") or {}).get("userid") or "").strip()
-            chattype_raw = body.get("chattype") if body.get("chattype") is not None else body.get("chat_type")
-            chattype_str = str(chattype_raw or "").lower()
-            chat_type = 2 if chattype_str in ("group", "2") else 1
-            chat_id = str(body.get("chatid") or body.get("chat_id") or ("" if chat_type == 2 else from_userid)).strip()
-            if chat_id:
-                await asyncio.to_thread(
-                    record_discovered_session,
-                    channel_id,
-                    chat_id=chat_id,
-                    chat_type=chat_type,
-                    from_user=from_userid,
-                )
-                logger.info(
-                    "[WeComAIBot ch=%s] Discovered session via event(%s): chat_type=%s chat_id=%s",
-                    channel_id,
-                    event_type,
-                    chat_type,
-                    chat_id,
-                )
-
-            if event_type == "template_card_event":
-                from .base import CallbackActionIntent
-                from .inbound import execute_inbound_intent
-
-                card_evt = event.get("template_card_event") or event
-                event_key = str(card_evt.get("event_key") or "").strip()
-                card_task_id = str(card_evt.get("task_id") or "").strip()
-                outcome = await asyncio.to_thread(
-                    execute_inbound_intent,
-                    channel_id,
-                    self,
-                    CallbackActionIntent(
-                        kind="card_action",
-                        action_key=event_key,
-                        external_user_id=from_userid,
-                        source_label="企微智能机器人长连接卡片",
-                    ),
-                )
-                ok = bool(outcome.get("ok"))
-                status_text = str(outcome.get("status_text") or "")
-                inc_id = outcome.get("incident_id")
-                inc_status = str(outcome.get("incident_status") or "")
-                logger.info(
-                    "[WeComAIBot ch=%s] template_card_event handled: key=%s task_id=%s user=%s ok=%s status=%s text=%s",
-                    channel_id,
-                    event_key,
-                    card_task_id,
-                    from_userid,
-                    ok,
-                    inc_status,
-                    status_text,
-                )
-                if req_id:
-                    detail_path = f"/bubusentry/incidents?incident_id={inc_id}" if inc_id else "/bubusentry/incidents"
-                    if ok and inc_status == "acknowledged" and inc_id:
-                        updated_buttons = [
-                            {"text": "✅ 已认领", "style": 2, "key": f"ack:{inc_id}"},
-                            {"text": "标记解决", "style": 1, "key": f"resolve:{inc_id}"},
-                        ]
-                    elif ok and inc_status == "resolved":
-                        updated_buttons = [
-                            {"text": "🎉 已解决", "style": 2, "key": f"resolve:{inc_id or 0}"},
-                        ]
-                    else:
-                        # Permission denied or error: preserve original action buttons so authorized users can still act
-                        updated_buttons = (
-                            [
-                                {"text": "认领接手", "style": 1, "key": f"ack:{inc_id}"},
-                                {"text": "标记解决", "style": 2, "key": f"resolve:{inc_id}"},
-                            ]
-                            if inc_id
-                            else [{"text": "查看详情", "style": 2, "key": event_key or "noop"}]
-                        )
-                    updated_card: dict[str, Any] = {
-                        "card_type": "button_interaction",
-                        "source": {"desc": "BubuSentry · 状态已更新" if ok else "BubuSentry · 操作提示"},
-                        "main_title": {
-                            "title": (status_text if ok else "操作未完成")[:40],
-                            "desc": (f"操作人：{from_userid}" if ok else status_text)[:40],
-                        },
-                        "sub_title_text": status_text[:110],
-                        "card_action": {"type": 1, "url": build_web_url(detail_path)},
-                        "button_list": updated_buttons,
-                    }
-                    if card_task_id:
-                        updated_card["task_id"] = card_task_id
-                    update_frame = build_wecom_aibot_frame(
-                        "aibot_respond_update_msg",
-                        req_id=req_id,
-                        body={
-                            "response_type": "update_template_card",
-                            "template_card": updated_card,
-                        },
-                    )
-                    await ws.send(json.dumps(update_frame, ensure_ascii=False))
-        except Exception:
-            logger.exception("[WeComAIBot ch=%s] Error handling aibot_event_callback", channel_id)
+        await handle_wecom_aibot_event_callback(self, channel_id, ws, req_id, body)
