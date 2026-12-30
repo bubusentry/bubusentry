@@ -165,6 +165,8 @@ def sync_warroom_members_for_incident(
     if not wr.chat_id or wr.chat_id.startswith("wr_"):
         return {"incident_id": incident_id, "status": "local_warroom_only", "added": 0}
 
+    target_channel_id = wr.channel_id
+    target_chat_id = wr.chat_id
     existing_ids = {int(uid) for uid in (wr.member_user_ids or []) if str(uid).isdigit()}
     candidate_users: dict[int, Any] = {}
     if incident.assignee and getattr(incident.assignee, "is_active", True):
@@ -199,30 +201,77 @@ def sync_warroom_members_for_incident(
             "reason": safe_reason,
         }
 
-    added_ids = [u.id for u in new_members]
-    added_names = ", ".join(getattr(u, "name", "") or u.username for u in new_members)
+    # QA19-02: Only persist users explicitly confirmed by the plugin (NEVER slice candidates by count!)
+    candidate_by_id = {u.id: u for u in new_members}
+    raw_confirmed = getattr(res, "confirmed_user_ids", None)
+    if isinstance(raw_confirmed, list) and (
+        len(raw_confirmed) > 0 or int(getattr(res, "skipped_count", 0) or 0) > 0
+    ):
+        added_ids = [int(uid) for uid in raw_confirmed if str(uid).isdigit() and int(uid) in candidate_by_id]
+        # Deduplicate preserving order
+        added_ids = list(dict.fromkeys(added_ids))
+    elif (
+        int(getattr(res, "skipped_count", 0) or 0) == 0
+        and int(getattr(res, "added_count", 0) or 0) == len(new_members)
+    ):
+        # Backward compatibility for minimal plugins returning full-batch success without explicit IDs
+        added_ids = [u.id for u in new_members]
+    else:
+        added_ids = []
+
+    if not added_ids:
+        return {
+            "incident_id": incident_id,
+            "status": "skipped",
+            "added": 0,
+            "skipped": len(new_members),
+            "reason": safe_reason or "未能确认任何成员成功加入远端群聊，保留待重试状态",
+        }
+
+    added_names = ", ".join(
+        getattr(candidate_by_id[uid], "name", "") or candidate_by_id[uid].username for uid in added_ids
+    )
+    skipped_ids = [u.id for u in new_members if u.id not in set(added_ids)]
     with transaction.atomic():
         locked_wr = IncidentWarRoom.objects.select_for_update().filter(pk=wr.pk, status=WarRoomStatus.ACTIVE).first()
         if locked_wr is None:
             return {"incident_id": incident_id, "status": "archived_concurrently", "added": 0}
+        # QA19-02: Never write late confirmations from an old (channel_id, chat_id) onto a switched target
+        if locked_wr.channel_id != target_channel_id or locked_wr.chat_id != target_chat_id:
+            return {"incident_id": incident_id, "status": "target_changed_concurrently", "added": 0}
         merged_ids = sorted({int(uid) for uid in (locked_wr.member_user_ids or []) if str(uid).isdigit()} | set(added_ids))
         meta = dict(locked_wr.meta or {})
         meta["last_member_sync_at"] = timezone.now().isoformat()
         meta["last_member_sync_reason"] = reason
+        if skipped_ids:
+            meta["unconfirmed_member_user_ids"] = skipped_ids
+        else:
+            meta.pop("unconfirmed_member_user_ids", None)
         locked_wr.member_user_ids = merged_ids
         locked_wr.meta = meta
         locked_wr.save(update_fields=["member_user_ids", "meta"])
 
     reason_label = "超时升级" if reason == "escalate" else "转派分派"
+    partial_hint = f"（另有 {len(skipped_ids)} 人待绑定或未确认，后续将自动补拉）" if skipped_ids else ""
     IncidentTimeline.objects.create(
         incident=incident,
         actor_type=TimelineActorType.SYSTEM,
         actor_name="system",
         event_type=TimelineEventType.COMMENTED,
-        content=f"作战室已随{reason_label}自动补拉新成员入群：{added_names}",
-        meta={"warroom_id": wr.id, "added_user_ids": added_ids, "sync_reason": reason},
+        content=f"作战室已随{reason_label}自动补拉新成员入群：{added_names}{partial_hint}",
+        meta={
+            "warroom_id": wr.id,
+            "added_user_ids": added_ids,
+            "skipped_user_ids": skipped_ids,
+            "sync_reason": reason,
+        },
     )
-    return {"incident_id": incident_id, "status": "synced", "added": len(added_ids)}
+    return {
+        "incident_id": incident_id,
+        "status": "synced",
+        "added": len(added_ids),
+        "skipped": len(skipped_ids),
+    }
 
 
 def _is_owned_exclusive_warroom_group(

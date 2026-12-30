@@ -6778,10 +6778,10 @@ async function testSprint1907PolicyUiAndCardReceipts() {
 		assert.ok(!/\bisEn\s*\?/.test(src), `${label} must not contain isEn ternary branches`);
 	}
 
-	// S19-R15 & P3 hardening guards: omit disabled empty prefix, 60s sync timeout, warning on all-failed sync
+	// S19-R15, QA19-07 & P3 hardening guards: per-field diff PATCH, omit disabled empty prefix, 60s sync timeout, warning on all-failed sync
 	assert.ok(
-		imPolicySrc.includes('delete warroomPatch.resolved_name_prefix'),
-		'WorkspaceImCollabPolicyCard must omit empty resolved_name_prefix when rename_on_resolve is disabled'
+		imPolicySrc.includes('diffChangedFields') && imPolicySrc.includes('delete warroomPatch.resolved_name_prefix'),
+		'WorkspaceImCollabPolicyCard must send per-field diff PATCH and omit empty resolved_name_prefix when rename_on_resolve is disabled'
 	);
 	const incApiSrc = fs.readFileSync(path.join(repoRoot, 'web/src/api/bubusentry/incident.ts'), 'utf8');
 	assert.ok(
@@ -6796,6 +6796,58 @@ async function testSprint1907PolicyUiAndCardReceipts() {
 		useWrSrc.includes('(s.failed || 0) > 0 && (s.synced || 0) === 0') && useWrSrc.includes('ElMessage.warning'),
 		'handleSyncWarRoomCards must show warning toast when all refreshed cards failed'
 	);
+
+	// QA19-07 behavioral verification: two admins modifying disjoint warroom fields preserve both edits
+	const imScript = extractScriptSetup('web/src/views/bubusentry/workspaces/WorkspaceImCollabPolicyCard.vue');
+	const imTranspiled = esbuild.transformSync(
+		`${imScript}\nexport { fetchPolicy, savePolicy, warroomForm };`,
+		{ loader: 'ts', format: 'cjs' }
+	).code;
+	const sharedPolicy = {
+		workspace_id: 1,
+		capabilities: { can_configure: true },
+		im_card_policy: {},
+		warroom_policy: { auto_archive_after_days: 0, auto_sync_members_on_escalate: true },
+	};
+	const sentPatches = [];
+	const mockWsApi = {
+		async getImCollabPolicy() {
+			return structuredClone(sharedPolicy);
+		},
+		async updateImCollabPolicy(_id, patch) {
+			sentPatches.push(patch);
+			Object.assign(sharedPolicy.warroom_policy, patch.warroom_policy || {});
+			return structuredClone(sharedPolicy);
+		},
+	};
+	const mountImSession = () => {
+		const mod = { exports: {} };
+		const localMocks = {
+			vue: require('vue'),
+			'vue-i18n': { useI18n: () => ({ t: (k) => k }) },
+			'element-plus': { ElMessage: { info() {}, success() {}, warning() {} } },
+			'/@/api/bubusentry/workspace': { workspaceApi: mockWsApi },
+		};
+		new Function('module', 'require', 'defineProps', 'defineExpose', imTranspiled)(
+			mod,
+			(k) => localMocks[k],
+			() => ({ selectedId: 1, getScopeGen: () => 1 }),
+			() => {}
+		);
+		return mod.exports;
+	};
+	const adminA = mountImSession();
+	const adminB = mountImSession();
+	await Promise.all([adminA.fetchPolicy(1), adminB.fetchPolicy(1)]);
+	await adminB.savePolicy();
+	assert.equal(sentPatches.length, 0, 'Unchanged policy must send zero PATCH requests');
+	adminA.warroomForm.auto_archive_after_days = 7;
+	await adminA.savePolicy();
+	adminB.warroomForm.auto_sync_members_on_escalate = false;
+	await adminB.savePolicy();
+	assert.equal(sentPatches.length, 2);
+	assert.equal(sharedPolicy.warroom_policy.auto_sync_members_on_escalate, false);
+	assert.equal(sharedPolicy.warroom_policy.auto_archive_after_days, 7, 'Admin B PATCH must NOT overwrite Admin A field');
 }
 
 await testSprint1907PolicyUiAndCardReceipts();

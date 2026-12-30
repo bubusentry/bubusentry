@@ -269,11 +269,13 @@ def execute_escalation_step_impl(
         return {"incident_id": incident.id, "status": claim_state["status"]}
 
     recipients = resolve_step_recipients(step)
+    assignee_changed = False
     if recipients and incident.assignee_id != recipients[0].id:
         Incident.objects.filter(pk=incident.id, escalation_epoch=cur_epoch).update(
             assignee=recipients[0], updated_at=timezone.now()
         )
         incident.assignee = recipients[0]
+        assignee_changed = True
 
     channel_ids = list(step.notify_channel_ids or [])
     if step.schedule and step.schedule.notify_channel_ids:
@@ -611,6 +613,11 @@ def execute_escalation_step_impl(
     if not is_initial_dispatch and recipients:
         from apps.incidents.warroom_linkage import enqueue_warroom_member_sync
         enqueue_warroom_member_sync(incident.id, extra_user_ids=[u.id for u in recipients], reason="escalate")
+    if not is_initial_dispatch and (assignee_changed or recipients):
+        # QA19-03: Refresh existing interactive IM cards when escalation updates assignee/level
+        from apps.notifications.card_sync import enqueue_incident_card_sync
+
+        enqueue_incident_card_sync(incident.id, incident.workspace_id)
 
     next_enqueued = False
     if next_slot is not None:

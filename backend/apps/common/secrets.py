@@ -193,7 +193,7 @@ def mask_sensitive_kv_dict(data: dict[str, Any] | None) -> dict[str, Any]:
 _SECRET_TEXT_KEY_PATTERN = (
     r"access_token|refresh_token|corpsecret|corp_secret|app_secret|client_secret|"
     r"webhook_secret|signing_secret|encoding_aes_key|aes_key|api[_-]?key|webhook_key|"
-    r"bot_token|secret|token|password|passwd|sig(?:nature)?|authorization"
+    r"bot_token|response_code|secret|token|password|passwd|sig(?:nature)?|authorization"
 )
 _QUOTED_SECRET_KV_RE = re.compile(
     rf'(?i)(["\']?(?:{_SECRET_TEXT_KEY_PATTERN})["\']?\s*[:=]\s*)(["\'])([^"\'\r\n]+)(\2)'
@@ -209,11 +209,12 @@ _URL_SLACK_SERVICES_RE = re.compile(
     r'(?i)(/services/[A-Za-z0-9]+/[A-Za-z0-9]+/)([^\s/?#&"\',;}\]\)\r\n]+)'
 )
 _URL_TELEGRAM_BOT_RE = re.compile(r'(?i)(/bot)(\d+:[^\s/?#&"\',;}\]\)\r\n]+)')
+_XML_RESPONSE_CODE_RE = re.compile(r"(?i)(<ResponseCode>(?:<!\[CDATA\[)?)([^<\]]+)((?:\]\]>)?</ResponseCode>)")
 _BEARER_SECRET_RE = re.compile(r'(?i)(Bearer\s+)([^\s"\',;}\]\)\r\n]+)')
 _BUBU_KEY_PREFIX_RE = re.compile(r"\b(?:bs_live_|bs_sec_|ah_live_|ah_sec_)[A-Za-z0-9_\-]{8,}")
 _SECRET_KEY_NAME_RE = re.compile(rf"(?i)^(?:{_SECRET_TEXT_KEY_PATTERN})$")
 _SENSITIVE_KEY_SUBSTRING_RE = re.compile(
-    r"(?i)(?:password|passwd|secret|token|api[_-]?key|access[_-]?key|private[_-]?key|signing[_-]?key|aes[_-]?key|credential|auth_key)"
+    r"(?i)(?:password|passwd|secret|token|api[_-]?key|access[_-]?key|private[_-]?key|signing[_-]?key|aes[_-]?key|credential|auth_key|response_code)"
 )
 
 
@@ -609,6 +610,7 @@ def sanitize_secret_text(
     scrubbed = _URL_TELEGRAM_BOT_RE.sub(r"\1****", scrubbed)
     scrubbed = _QUOTED_SECRET_KV_RE.sub(r"\1\2****\4", scrubbed)
     scrubbed = _UNQUOTED_SECRET_KV_RE.sub(r"\1****", scrubbed)
+    scrubbed = _XML_RESPONSE_CODE_RE.sub(r"\1****\3", scrubbed)
     if max_len is not None and max_len > 0:
         return scrubbed[:max_len]
     return scrubbed

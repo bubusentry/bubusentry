@@ -208,6 +208,16 @@ function retryLoad() {
 	}
 }
 
+function diffChangedFields<T extends Record<string, any>>(next: T, base: T): Partial<T> {
+	const patch: Partial<T> = {};
+	for (const key of Object.keys(next) as Array<keyof T>) {
+		if (!isEqualJson(next[key], base[key])) {
+			patch[key] = Array.isArray(next[key]) ? ([...next[key]] as T[keyof T]) : next[key];
+		}
+	}
+	return patch;
+}
+
 async function savePolicy() {
 	const targetWsId = props.selectedId;
 	const scopeGen = props.getScopeGen();
@@ -226,14 +236,15 @@ async function savePolicy() {
 	} = {};
 	const nextCard = normalizeCardSnapshot(cardForm);
 	const nextWarroom = normalizeWarroomSnapshot(warroomForm);
-	if (!isEqualJson(nextCard, baseline.value.im_card_policy)) {
-		payload.im_card_policy = nextCard;
+	const cardPatch = diffChangedFields(nextCard, baseline.value.im_card_policy);
+	if (Object.keys(cardPatch).length > 0) {
+		payload.im_card_policy = cardPatch;
 	}
-	if (!isEqualJson(nextWarroom, baseline.value.warroom_policy)) {
-		const warroomPatch: Partial<WorkspaceWarRoomPolicy> = { ...nextWarroom };
-		if (!warroomPatch.rename_on_resolve && !String(warroomPatch.resolved_name_prefix || '').trim()) {
-			delete warroomPatch.resolved_name_prefix;
-		}
+	const warroomPatch = diffChangedFields(nextWarroom, baseline.value.warroom_policy);
+	if (!nextWarroom.rename_on_resolve && !String(warroomPatch.resolved_name_prefix || '').trim()) {
+		delete warroomPatch.resolved_name_prefix;
+	}
+	if (Object.keys(warroomPatch).length > 0) {
 		payload.warroom_policy = warroomPatch;
 	}
 	if (!payload.im_card_policy && !payload.warroom_policy) {

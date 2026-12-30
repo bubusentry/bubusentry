@@ -14,8 +14,8 @@ from typing import Any, Callable
 
 import requests
 
-from apps.common.secrets import sanitize_secret_text
-from apps.notifications.models import get_users_external_ids_ordered
+from apps.common.secrets import ENC_PREFIX, decrypt_prefixed_secret, sanitize_secret_text
+from apps.notifications.models import get_users_external_id_map, get_users_external_ids_ordered
 from apps.notifications.notifiers.providers import WeComAppNotifier
 
 from .base import CardUpdateResult, WarRoomGroupResult, WarRoomLifecycleResult, WarRoomMemberSyncResult
@@ -47,11 +47,19 @@ def create_wecom_appchat_via_api(
         )
 
     member_uids = [u.id for u in (members or []) if getattr(u, "id", None) is not None]
-    all_userlist = get_users_external_ids_ordered(member_uids, identity_provider or "wecom")
-    userlist = all_userlist[:30]
+    ext_map = get_users_external_id_map(member_uids, identity_provider or "wecom")
+    bound_pairs: list[tuple[int, str]] = []
+    seen_ext: set[str] = set()
+    for uid in member_uids:
+        eid = str(ext_map.get(uid) or "").strip()
+        if eid and eid not in seen_ext:
+            seen_ext.add(eid)
+            bound_pairs.append((uid, eid))
+    batch_pairs = bound_pairs[:30]
+    userlist = [eid for _, eid in batch_pairs]
     trunc_hint = (
-        f"（受平台单次建群上限限制，已拉入前 30/{len(all_userlist)} 名成员）"
-        if len(all_userlist) > 30
+        f"（受平台单次建群上限限制，已拉入前 30/{len(bound_pairs)} 名成员）"
+        if len(bound_pairs) > 30
         else ""
     )
     if len(userlist) < 2:
@@ -82,11 +90,16 @@ def create_wecom_appchat_via_api(
         )
         c_data = c_resp.json() if c_resp.content else {}
         if c_data.get("errcode") == 0 and c_data.get("chatid"):
+            confirmed_uids = [uid for uid, _ in batch_pairs]
+            confirmed_set = set(confirmed_uids)
+            skipped_uids = [uid for uid in member_uids if uid not in confirmed_set]
             return WarRoomGroupResult(
                 chat_id=str(c_data["chatid"]),
                 join_url="",
                 note=f"已通过企业微信自建应用自动拉起专属作战群{trunc_hint}",
                 remote_created=True,
+                confirmed_member_user_ids=confirmed_uids,
+                skipped_member_user_ids=skipped_uids,
             )
         safe_msg = sanitize_secret_text(
             c_data if isinstance(c_data, dict) and c_data else c_resp.status_code,
@@ -122,8 +135,8 @@ def update_wecom_template_card_via_api(
     """
     ext_msg_id = str(getattr(receipt, "external_message_id", "") or "")
     meta = getattr(receipt, "meta", None) if isinstance(getattr(receipt, "meta", None), dict) else {}
-    response_code = str(meta.get("response_code") or "").strip()
-    if meta.get("delivery_mode") == "appchat" or not response_code:
+    stored_rc = str(meta.get("response_code") or "").strip()
+    if meta.get("delivery_mode") == "appchat":
         return CardUpdateResult(
             ok=False,
             status="skipped",
@@ -137,6 +150,30 @@ def update_wecom_template_card_via_api(
             external_message_id=ext_msg_id,
             reason="企微模板卡片 response_code 为一次性凭证且已消费，已显式跳过原地刷新。",
         )
+    if not stored_rc:
+        return CardUpdateResult(
+            ok=False,
+            status="skipped",
+            external_message_id=ext_msg_id,
+            reason="企微消息无可用 response_code（如群 Markdown 或历史无回执消息），已显式跳过原地刷新。",
+        )
+    try:
+        response_code = decrypt_prefixed_secret(stored_rc) if stored_rc.startswith(ENC_PREFIX) else stored_rc
+    except Exception:
+        return CardUpdateResult(
+            ok=False,
+            status="expired",
+            external_message_id=ext_msg_id,
+            reason="企微模板卡片 response_code 无法解密，已停止原地刷新。",
+            meta_updates={"response_code_used": True, "response_code": ""},
+        )
+    if not response_code:
+        return CardUpdateResult(
+            ok=False,
+            status="skipped",
+            external_message_id=ext_msg_id,
+            reason="企微消息无可用 response_code，已显式跳过原地刷新。",
+        )
     issued_at = meta.get("response_code_issued_at")
     if isinstance(issued_at, (int, float)) and issued_at > 0:
         if (time.time() - float(issued_at)) >= WECOM_RESPONSE_CODE_TTL_SECONDS:
@@ -145,13 +182,13 @@ def update_wecom_template_card_via_api(
                 status="expired",
                 external_message_id=ext_msg_id,
                 reason="企微模板卡片已超过 72 小时 response_code 更新窗口，已停止原地刷新。",
-                meta_updates={"response_code_used": True},
+                meta_updates={"response_code_used": True, "response_code": ""},
             )
 
     corp_id = str(config.get("corp_id") or "").strip()
     corp_secret = str(config.get("corp_secret") or "").strip()
     agent_id = config.get("agent_id")
-    secrets_list = [*(extra_secrets or []), corp_secret]
+    secrets_list = [*(extra_secrets or []), corp_secret, response_code]
     if not (corp_id and corp_secret and agent_id):
         return CardUpdateResult(
             ok=False,
@@ -186,7 +223,7 @@ def update_wecom_template_card_via_api(
                 status="synced",
                 external_message_id=ext_msg_id,
                 raw_response=sanitize_secret_text(body, max_len=400, extra_secrets=[*secrets_list, token]),
-                meta_updates={"response_code_used": True},
+                meta_updates={"response_code_used": True, "response_code": ""},
             )
         if isinstance(errcode, int) and errcode in WECOM_CARD_EXPIRED_ERRCODES:
             return CardUpdateResult(
@@ -198,7 +235,7 @@ def update_wecom_template_card_via_api(
                     max_len=300,
                     extra_secrets=[*secrets_list, token],
                 ),
-                meta_updates={"response_code_used": True},
+                meta_updates={"response_code_used": True, "response_code": ""},
             )
         return CardUpdateResult(
             ok=False,
@@ -234,12 +271,14 @@ def sync_wecom_appchat_members_via_api(
             ok=False, status="skipped", skipped_count=len(members or []), reason="缺少企微群 chatid"
         )
     member_uids = [u.id for u in (members or []) if getattr(u, "id", None) is not None]
-    ext_ids = get_users_external_ids_ordered(member_uids, identity_provider or "wecom")
-    if not ext_ids:
+    ext_map = get_users_external_id_map(member_uids, identity_provider or "wecom")
+    bound_pairs: list[tuple[int, str]] = [(uid, ext_map[uid]) for uid in member_uids if ext_map.get(uid)]
+    if not bound_pairs:
         return WarRoomMemberSyncResult(
             ok=False,
             status="skipped",
             skipped_count=len(member_uids),
+            skipped_user_ids=list(member_uids),
             reason="待补拉成员均未绑定企微 UserID",
         )
     corp_id = str(config.get("corp_id") or "").strip()
@@ -247,7 +286,11 @@ def sync_wecom_appchat_members_via_api(
     secrets_list = [*(extra_secrets or []), corp_secret]
     if not (corp_id and corp_secret):
         return WarRoomMemberSyncResult(
-            ok=False, status="failed", skipped_count=len(member_uids), reason="企微自建应用缺少 corp_id / corp_secret"
+            ok=False,
+            status="failed",
+            skipped_count=len(member_uids),
+            skipped_user_ids=list(member_uids),
+            reason="企微自建应用缺少 corp_id / corp_secret",
         )
     try:
         token = WeComAppNotifier.fetch_access_token(corp_id, corp_secret)
@@ -256,24 +299,28 @@ def sync_wecom_appchat_members_via_api(
             ok=False,
             status="failed",
             skipped_count=len(member_uids),
+            skipped_user_ids=list(member_uids),
             reason=sanitize_secret_text(exc, max_len=300, extra_secrets=secrets_list),
         )
     secrets_list.append(token)
     do_post = post_fn or requests.post
-    added_total = 0
+    confirmed_uids: list[int] = []
     errors: list[str] = []
-    for offset in range(0, len(ext_ids), 50):
-        batch = ext_ids[offset : offset + 50]
+    for offset in range(0, len(bound_pairs), 50):
+        batch_pairs = bound_pairs[offset : offset + 50]
+        batch_ids = [eid for _, eid in batch_pairs]
         try:
             resp = do_post(
                 "https://qyapi.weixin.qq.com/cgi-bin/appchat/update",
                 params={"access_token": token},
-                json={"chatid": clean_chat, "add_user_list": batch},
+                json={"chatid": clean_chat, "add_user_list": batch_ids},
                 timeout=(3.0, 8.0),
             )
             body = resp.json() if resp.content else {}
             if resp.status_code == 200 and isinstance(body, dict) and body.get("errcode") == 0:
-                added_total += len(batch)
+                for uid, _ in batch_pairs:
+                    if uid not in confirmed_uids:
+                        confirmed_uids.append(uid)
             else:
                 errors.append(
                     sanitize_secret_text(
@@ -284,12 +331,16 @@ def sync_wecom_appchat_members_via_api(
                 )
         except Exception as exc:
             errors.append(sanitize_secret_text(exc, max_len=200, extra_secrets=secrets_list))
-    if added_total > 0:
+    confirmed_set = set(confirmed_uids)
+    skipped_uids = [uid for uid in member_uids if uid not in confirmed_set]
+    if confirmed_uids:
         return WarRoomMemberSyncResult(
             ok=True,
             status="synced",
-            added_count=added_total,
-            skipped_count=max(0, len(member_uids) - added_total),
+            added_count=len(confirmed_uids),
+            skipped_count=len(skipped_uids),
+            confirmed_user_ids=confirmed_uids,
+            skipped_user_ids=skipped_uids,
             reason="; ".join(errors),
         )
     return WarRoomMemberSyncResult(
@@ -297,6 +348,7 @@ def sync_wecom_appchat_members_via_api(
         status="failed",
         added_count=0,
         skipped_count=len(member_uids),
+        skipped_user_ids=list(member_uids),
         reason="; ".join(errors) or "企微群补拉成员失败",
     )
 

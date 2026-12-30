@@ -239,6 +239,10 @@ def sync_incident_cards_impl(
     incident_id: int,
     workspace_id: int | None = None,
     target_version: int | None = None,
+    *,
+    _only_receipt_id: int | None = None,
+    _force_content: bool = False,
+    _calibration_depth: int = 0,
 ) -> dict[str, Any]:
     """Refresh all eligible `IncidentMessageReceipt` rows for an Incident without holding DB locks across I/O."""
     from apps.incidents.models import Incident
@@ -253,15 +257,14 @@ def sync_incident_cards_impl(
     now = timezone.now()
     eff_version = _compute_monotonic_version(incident, target_version, now=now)
 
-    receipts = list(
-        IncidentMessageReceipt.objects.select_related("channel")
-        .filter(
-            workspace_id=incident.workspace_id,
-            incident_id=incident.id,
-            sync_status__in=_SYNCABLE_STATUSES,
-        )
-        .order_by("id")
+    rcpt_qs = IncidentMessageReceipt.objects.select_related("channel").filter(
+        workspace_id=incident.workspace_id,
+        incident_id=incident.id,
+        sync_status__in=_SYNCABLE_STATUSES,
     )
+    if _only_receipt_id is not None:
+        rcpt_qs = rcpt_qs.filter(pk=_only_receipt_id)
+    receipts = list(rcpt_qs.order_by("id"))
     summary = {
         "incident_id": incident.id,
         "card_version": eff_version,
@@ -275,10 +278,23 @@ def sync_incident_cards_impl(
         return summary
 
     for rcpt in receipts:
-        # Stale / same-version task check before doing any external I/O
-        if _is_stale_version(rcpt, eff_version):
+        # QA19-04: Re-read latest receipt state right before doing external I/O so overlapping
+        # older jobs NEVER push stale state over a newer sync that finished while processing earlier receipts.
+        fresh_rcpt = (
+            IncidentMessageReceipt.objects.filter(pk=rcpt.pk, workspace_id=incident.workspace_id)
+            .only("id", "card_version", "sync_status", "last_content_hash")
+            .first()
+        )
+        if (
+            fresh_rcpt is None
+            or fresh_rcpt.sync_status not in _SYNCABLE_STATUSES
+            or _is_stale_version(fresh_rcpt, eff_version)
+        ):
             summary["stale_dropped"] += 1
             continue
+        rcpt.card_version = fresh_rcpt.card_version
+        rcpt.sync_status = fresh_rcpt.sync_status
+        rcpt.last_content_hash = fresh_rcpt.last_content_hash
 
         channel = rcpt.channel
         if channel is None or not channel.is_active or channel.workspace_id != incident.workspace_id:
@@ -322,7 +338,7 @@ def sync_incident_cards_impl(
         )
 
         # Skip redundant remote call when already synced with identical semantic content
-        if rcpt.sync_status == CardSyncStatus.SYNCED and rcpt.last_content_hash == spec.content_hash:
+        if not _force_content and rcpt.sync_status == CardSyncStatus.SYNCED and rcpt.last_content_hash == spec.content_hash:
             summary["skipped"] += 1
             continue
 
@@ -366,6 +382,17 @@ def sync_incident_cards_impl(
         )
         if not applied:
             summary["stale_dropped"] += 1
+            # QA19-04: If our stale job just completed a remote update AFTER a newer version wrote to DB,
+            # the remote card may have regressed — run one bounded calibration push with the latest state.
+            if mapped_status == CardSyncStatus.SYNCED and _calibration_depth == 0:
+                sync_incident_cards_impl(
+                    incident.id,
+                    workspace_id=incident.workspace_id,
+                    target_version=next_monotonic_card_version(),
+                    _only_receipt_id=rcpt.id,
+                    _force_content=True,
+                    _calibration_depth=1,
+                )
         elif mapped_status == CardSyncStatus.SYNCED:
             summary["synced"] += 1
         elif mapped_status == CardSyncStatus.EXPIRED:
@@ -387,10 +414,13 @@ def mark_incident_card_receipt_synced(
     task_id: str = "",
 ) -> int:
     """
-    Record an inline callback card refresh on matching `IncidentMessageReceipt` rows (S19-R05)
+    Record an inline callback card refresh on strictly matching `IncidentMessageReceipt` rows (S19-R05 / QA19-05)
     WITHOUT consuming single-use initial delivery tokens (e.g. WeCom `response_code`).
+    Fail-Closed: if neither `external_message_id` nor `task_id` matches a receipt, updates ZERO rows.
     """
-    if not (channel_id and incident_id and content_hash):
+    clean_ext_id = str(external_message_id or "").strip()
+    clean_task_id = str(task_id or "").strip()
+    if not (channel_id and incident_id and content_hash) or (not clean_ext_id and not clean_task_id):
         return 0
     now = timezone.now()
     eff_version = next_monotonic_card_version()
@@ -401,13 +431,11 @@ def mark_incident_card_receipt_synced(
             incident_id=incident_id,
             sync_status__in=_SYNCABLE_STATUSES,
         )
-        if external_message_id:
-            qs = qs.filter(external_message_id=external_message_id)
+        if clean_ext_id:
+            qs = qs.filter(external_message_id=clean_ext_id)
         rows = list(qs)
-        if task_id and not external_message_id:
-            matched = [r for r in rows if isinstance(r.meta, dict) and str(r.meta.get("task_id") or "") == task_id]
-            if matched:
-                rows = matched
+        if clean_task_id and not clean_ext_id:
+            rows = [r for r in rows if isinstance(r.meta, dict) and str(r.meta.get("task_id") or "") == clean_task_id]
         for locked in rows:
             if _is_stale_version(locked, eff_version):
                 continue

@@ -655,3 +655,378 @@ def test_s19_r02_r11_r13_gateway_heartbeat_redaction_and_frame_isolation():
     assert "DT_SECRET_TICKET_777" not in err_entries[0]
     assert "dt_csec_secret" not in err_entries[0]
 
+
+@pytest.mark.django_db(transaction=True)
+def test_qa19_01_through_qa19_06_public_contract_hardening():
+    from rest_framework.test import APIClient
+
+    from apps.alerts.models import Alert
+    from apps.common.secrets import decrypt_prefixed_secret
+    from apps.incidents import service as inc_service
+    from apps.incidents.models import RoutingRule
+    from apps.incidents.warroom_linkage import sync_warroom_members_for_incident
+    from apps.integrations.models import Integration
+    from apps.notifications.card_sync import (
+        mark_incident_card_receipt_synced,
+        record_incident_message_receipt,
+    )
+    from apps.notifications.dispatcher import (
+        build_incident_notification_context,
+        dispatch_channel_notification,
+        execute_retry_notification_log,
+    )
+    from apps.notifications.models import NotificationLogStatus
+    from apps.notifications.plugins.slack_api import sync_slack_channel_members_via_api
+    from apps.oncall.models import EscalationPolicy, EscalationStep, EscalationTargetType
+    from apps.pipeline.tasks import execute_escalation_step
+
+    ws = Workspace.objects.create(
+        name="QA19 Contracts",
+        slug="qa19-contracts",
+        settings={"warroom_policy": {"auto_sync_members_on_escalate": True, "auto_archive_after_days": 1}},
+    )
+    member = User.objects.create_user(username="qa19_mem", name="QA Member", password="pwd")
+    peer = User.objects.create_user(username="qa19_peer", name="QA Peer", password="pwd")
+    viewer = User.objects.create_user(username="qa19_view", name="QA Viewer", password="pwd")
+    WorkspaceMember.objects.create(workspace=ws, user=member, role_code=WorkspaceRole.MEMBER)
+    WorkspaceMember.objects.create(workspace=ws, user=peer, role_code=WorkspaceRole.MEMBER)
+    WorkspaceMember.objects.create(workspace=ws, user=viewer, role_code=WorkspaceRole.VIEWER)
+    UserExternalIdentity.objects.create(user=member, provider="wecom", external_user_id="qa19_wx_m")
+    UserExternalIdentity.objects.create(user=member, provider="slack", external_user_id="U_QA19_M")
+
+    # QA19-01: WeCom response_code NEVER appears in plaintext in NotificationLog or DB receipt meta
+    ch_wx = NotificationChannel.objects.create(
+        workspace=ws,
+        name="QA19 WeCom",
+        channel_type=NotificationChannelType.WECOM_APP,
+        config=encrypt_channel_config({"corp_id": "ww_qa", "corp_secret": "sec_qa", "agent_id": 10002}),
+        is_active=True,
+    )
+    inc = Incident.objects.create(
+        workspace=ws,
+        incident_no="INC-QA19-01",
+        group_key="gk-qa19-01",
+        title="QA19 Test",
+        severity="P1",
+        status=IncidentStatus.TRIGGERED,
+        assignee=member,
+        labels_json={"cmdb_owner": "orig_owner"},
+        triggered_at=timezone.now(),
+    )
+    marker = "qa19_secret_response_code_xyz"
+    with (
+        patch.object(WeComAppNotifier, "fetch_access_token", return_value="tok_qa"),
+        patch(
+            "apps.notifications.notifiers.providers.requests.post",
+            return_value=_mk_resp(200, {"errcode": 0, "errmsg": "ok", "msgid": "wx_qa_1", "response_code": marker}),
+        ),
+    ):
+        log = dispatch_channel_notification(
+            ch_wx,
+            build_incident_notification_context(inc, event_type="incident.triggered"),
+            incident=inc,
+            recipients=[member],
+            schedule_retry=False,
+        )
+    log.refresh_from_db()
+    rcpt_wx = IncidentMessageReceipt.objects.get(channel=ch_wx, external_message_id="wx_qa_1")
+    assert marker not in (log.response_body or "")
+    assert marker not in str(rcpt_wx.meta)
+    assert rcpt_wx.meta["response_code"].startswith("enc::")
+    assert decrypt_prefixed_secret(rcpt_wx.meta["response_code"]) == marker
+    v_cli = APIClient()
+    v_cli.force_authenticate(user=viewer)
+    v_cli.credentials(HTTP_X_WORKSPACE_ID=str(ws.id))
+    assert marker not in v_cli.get("/api/v1/notifications/logs/").content.decode()
+    assert marker not in v_cli.get(f"/api/v1/notifications/logs/{log.id}/").content.decode()
+
+    # QA19-05: Unmatched or empty task_id updates ZERO receipts
+    assert mark_incident_card_receipt_synced(
+        channel_id=ch_wx.id, incident_id=inc.id, task_id="task-nonexistent", content_hash="h1"
+    ) == 0
+    assert mark_incident_card_receipt_synced(
+        channel_id=ch_wx.id, incident_id=inc.id, content_hash="h1"
+    ) == 0
+
+    # QA19-02: Partial Slack member sync ONLY records bound confirmed user, keeping unbound peer retryable
+    ch_sl = NotificationChannel.objects.create(
+        workspace=ws,
+        name="QA19 Slack",
+        channel_type=NotificationChannelType.SLACK_APP,
+        config=encrypt_channel_config({"bot_token": "xoxb_qa19", "channel_id": "C_QA19_DEF"}),
+        is_active=True,
+    )
+    wr = IncidentWarRoom.objects.create(
+        workspace=ws,
+        incident=inc,
+        channel=ch_sl,
+        platform="slack",
+        chat_id="C_QA19_ROOM",
+        chat_name="inc-qa19-01",
+        status=WarRoomStatus.ACTIVE,
+        member_user_ids=[],
+        meta={"remote_group_created": True},
+    )
+    with patch("apps.notifications.plugins.slack_api.requests.post", return_value=_mk_resp(200, {"ok": True})):
+        r_sync1 = sync_warroom_members_for_incident(inc.id, reason="escalate", extra_user_ids=[peer.id])
+    wr.refresh_from_db()
+    assert r_sync1["added"] == 1
+    assert wr.member_user_ids == [member.id]
+    # Once peer binds Slack identity, subsequent sync invites peer!
+    UserExternalIdentity.objects.create(user=peer, provider="slack", external_user_id="U_QA19_P")
+    with patch("apps.notifications.plugins.slack_api.requests.post", return_value=_mk_resp(200, {"ok": True})):
+        r_sync2 = sync_warroom_members_for_incident(inc.id, reason="escalate", extra_user_ids=[peer.id])
+    wr.refresh_from_db()
+    assert r_sync2["added"] == 1
+    assert set(wr.member_user_ids) == {member.id, peer.id}
+
+    # QA19-06: Slack retry preserves original frozen `cmdb_owner` even after live DB mutation
+    with patch(
+        "apps.notifications.plugins.slack_app.requests.post",
+        side_effect=[
+            _mk_resp(500, {"ok": False, "error": "server_error"}),
+            _mk_resp(200, {"ok": True, "channel": "C_QA19_DEF", "ts": "1700000999.0001"}),
+        ],
+    ) as sl_http:
+        failed_log = dispatch_channel_notification(
+            ch_sl,
+            build_incident_notification_context(inc),
+            incident=inc,
+            recipients=[member],
+            schedule_retry=False,
+        )
+        assert failed_log.status == NotificationLogStatus.FAILED
+        Incident.objects.filter(pk=inc.pk).update(labels_json={"cmdb_owner": "mutated_owner"})
+        retried_log = execute_retry_notification_log(failed_log)
+        assert retried_log.status == NotificationLogStatus.SUCCESS
+    retry_blocks_str = str(sl_http.call_args_list[1].kwargs["json"]["blocks"])
+    assert "orig_owner" in retry_blocks_str
+    assert "mutated_owner" not in retry_blocks_str
+
+    # QA19-03: Automatic escalation enqueues card sync; automatic reopen cancels scheduled archive & syncs card
+    policy = EscalationPolicy.objects.create(workspace=ws, name="QA19 L2", is_active=True)
+    for level, u in enumerate([member, peer], 1):
+        EscalationStep.objects.create(
+            policy=policy,
+            step_order=level,
+            delay_minutes=5 * (level - 1),
+            target_type=EscalationTargetType.USERS,
+            target_user_ids=[u.id],
+            notify_channel_ids=[ch_sl.pk],
+        )
+    inc.escalation_policy = policy
+    inc.current_escalation_level = 1
+    inc.save(update_fields=["escalation_policy", "current_escalation_level"])
+    with (
+        patch("apps.pipeline.tasks.dispatch_channel_notification", return_value=MagicMock(status=NotificationLogStatus.SUCCESS, id=99)),
+        patch("apps.pipeline.tasks.sync_incident_cards.delay") as mock_sync_delay,
+    ):
+        execute_escalation_step(inc.id, 2, repeat_round=0, epoch=1)
+    assert mock_sync_delay.called
+
+    # Auto reopen cancels warroom scheduled_archive_at & triggers card sync
+    now = timezone.now()
+    rule = RoutingRule.objects.create(
+        workspace=ws, name="qa19-reopen", is_default=True, is_active=True,
+        group_interval_seconds=0, reopen_window_minutes=30,
+    )
+    integ = Integration.objects.create(workspace=ws, name="prom-qa19", adapter_type="prometheus")
+    alert = Alert.objects.create(
+        workspace=ws, integration=integ, fingerprint="qa19-fp", title="QA19 Alert",
+        severity="P1", first_fired_at=now, last_fired_at=now,
+    )
+    inc.group_key = inc_service.compute_group_key(ws.id, rule, {"fingerprint": alert.fingerprint})
+    inc.routing_rule = rule
+    inc.status = IncidentStatus.RESOLVED
+    inc.resolved_at = now
+    inc.save(update_fields=["group_key", "routing_rule", "status", "resolved_at"])
+    wr.scheduled_archive_at = now + timedelta(days=1)
+    wr.save(update_fields=["scheduled_archive_at"])
+    record_incident_message_receipt(
+        incident=inc, channel=ch_sl, external_message_id="1700000999.0002", card_version=1, chat_id="C_QA19_DEF"
+    )
+    with patch("apps.notifications.plugins.slack_api.requests.post", return_value=_mk_resp(200, {"ok": True})):
+        reopened_inc, created = inc_service.route_and_group_alert(alert)
+    assert not created and reopened_inc.id == inc.id and reopened_inc.status == IncidentStatus.TRIGGERED
+    wr.refresh_from_db()
+    assert wr.scheduled_archive_at is None
+
+
+@pytest.mark.django_db(transaction=True)
+def test_qa19_02_and_qa19_06_r1_target_bound_confirmation_and_full_retry_snapshot():
+    """
+    Permanent regression coverage for R1 QA19-02 & QA19-06 contracts:
+      - Slack initial create checks invite response (503 leaves member unconfirmed & retryable)
+      - Rebinding to a new chat resets old chat member confirmations while same-chat stays idempotent
+      - Concurrent target switch during in-flight sync rejects stale writeback
+      - Feishu mixed open_id/user_id create only confirms members whose invite actually succeeded
+      - Notification retry freezes warroom / recent_change / ai_summary while active refresh reads live DB
+    """
+    from apps.aiops.models import AiDiagnosisRun, AiRunStatus
+    from apps.incidents.models import ChangeEvent
+    from apps.incidents.warroom import create_incident_warroom
+    from apps.incidents.warroom_linkage import sync_warroom_members_for_incident
+    from apps.notifications.card_spec import build_incident_card_spec
+    from apps.notifications.dispatcher import (
+        build_incident_notification_context,
+        dispatch_channel_notification,
+        execute_retry_notification_log,
+    )
+    from apps.notifications.models import NotificationLogStatus
+    from apps.notifications.plugins.feishu_chat import create_feishu_chat_via_api
+    ws = Workspace.objects.create(
+        name="QA19-R1 WS",
+        slug="qa19-r1-ws",
+        settings={"warroom_policy": {"auto_sync_members_on_reassign": True}},
+    )
+    alice = User.objects.create_user(username="qa19_r1_alice", password="x", name="AliceR1")
+    bob = User.objects.create_user(username="qa19_r1_bob", password="x", name="BobR1")
+    WorkspaceMember.objects.create(workspace=ws, user=alice, role_code=WorkspaceRole.MEMBER)
+    WorkspaceMember.objects.create(workspace=ws, user=bob, role_code=WorkspaceRole.MEMBER)
+    UserExternalIdentity.objects.create(user=alice, provider="slack", external_user_id="U_R1_ALICE")
+    UserExternalIdentity.objects.create(user=alice, provider="feishu", external_user_id="ou_r1_alice")
+    UserExternalIdentity.objects.create(user=bob, provider="feishu", external_user_id="u_r1_bob")
+
+    inc = Incident.objects.create(
+        workspace=ws,
+        incident_no="INC-QA19-R1",
+        title="R1 Contract Incident",
+        severity="P1",
+        status=IncidentStatus.TRIGGERED,
+        assignee=alice,
+        labels_json={"service": "checkout", "env": "prod"},
+        triggered_at=timezone.now(),
+    )
+    ch_sl = NotificationChannel.objects.create(
+        workspace=ws,
+        name="R1 Slack",
+        channel_type=NotificationChannelType.SLACK_APP,
+        config=encrypt_channel_config(
+            {"bot_token": "xoxb_r1", "channel_id": "C_R1_DEF", "warroom_is_private": True}
+        ),
+        is_active=True,
+    )
+
+    # 1. Slack initial create with 503 invite failure keeps member unconfirmed -> sync retries & succeeds
+    invite_calls: list[str] = []
+
+    def _slack_post(url, **kwargs):
+        if url.endswith("/conversations.create"):
+            return _mk_resp(200, {"ok": True, "channel": {"id": "C_R1_NEW"}})
+        if url.endswith("/conversations.invite"):
+            invite_calls.append(kwargs["json"]["users"])
+            if len(invite_calls) == 1:
+                return _mk_resp(503, {"ok": False, "error": "service_unavailable"})
+            return _mk_resp(200, {"ok": True})
+        raise AssertionError(url)
+
+    with (
+        patch("apps.notifications.plugins.slack_app.requests.post", side_effect=_slack_post),
+        patch("apps.incidents.warroom._dispatch_warroom_im_announcement", return_value=(True, "", "success")),
+    ):
+        wr, created = create_incident_warroom(inc, channel=ch_sl, actor=alice)
+        assert created and wr.chat_id == "C_R1_NEW" and wr.member_user_ids == []
+        res_retry = sync_warroom_members_for_incident(inc.id, reason="reassign")
+        wr.refresh_from_db()
+    assert res_retry["added"] == 1 and wr.member_user_ids == [alice.id]
+    assert invite_calls == ["U_R1_ALICE", "U_R1_ALICE"]
+
+    # 2. Same-chat rebind preserves member_user_ids; different-chat rebind resets member_user_ids
+    with patch("apps.incidents.warroom._dispatch_warroom_im_announcement", return_value=(True, "", "success")):
+        wr_same, _ = create_incident_warroom(inc, channel=ch_sl, actor=alice, custom_chat_id="C_R1_NEW")
+        assert wr_same.member_user_ids == [alice.id]
+        wr_rebound, _ = create_incident_warroom(inc, channel=ch_sl, actor=alice, custom_chat_id="C_R1_SWITCHED")
+        assert wr_rebound.chat_id == "C_R1_SWITCHED" and wr_rebound.member_user_ids == []
+
+    # 3. Concurrent target change during in-flight sync rejects stale writeback
+    def _midflight_switch(url, **kwargs):
+        IncidentWarRoom.objects.filter(pk=wr_rebound.pk).update(chat_id="C_R1_NEWER")
+        return _mk_resp(200, {"ok": True})
+
+    with patch("apps.notifications.plugins.slack_app.requests.post", side_effect=_midflight_switch):
+        stale_res = sync_warroom_members_for_incident(inc.id, reason="reassign")
+    wr_rebound.refresh_from_db()
+    assert stale_res["status"] == "target_changed_concurrently"
+    assert wr_rebound.chat_id == "C_R1_NEWER" and wr_rebound.member_user_ids == []
+
+    # 4. Feishu mixed open_id + user_id create only confirms open_id when secondary user_id invite fails
+    def _feishu_post(url, **kwargs):
+        if url.endswith("/open-apis/im/v1/chats"):
+            return _mk_resp(200, {"code": 0, "data": {"chat_id": "oc_r1_mixed"}})
+        return _mk_resp(500, {"code": 99999, "msg": "secondary_invite_error"})
+
+    with patch("apps.notifications.plugins.feishu_chat.requests.post", side_effect=_feishu_post):
+        fs_res = create_feishu_chat_via_api(
+            {"app_id": "cli_r1", "app_secret": "sec_r1"},
+            chat_name="R1 Mixed",
+            members=[alice, bob],
+            token_getter=lambda *_: ("tok_r1", ""),
+        )
+    assert fs_res.remote_created is True
+    assert fs_res.confirmed_member_user_ids == [alice.id]
+    assert fs_res.skipped_member_user_ids == [bob.id]
+
+    # 5. QA19-06: Retry freezes empty warroom / recent_change / ai_summary while active refresh shows them
+    inc_snap = Incident.objects.create(
+        workspace=ws,
+        incident_no="INC-QA19-SNAP",
+        title="R1 Snapshot Incident",
+        severity="P1",
+        status=IncidentStatus.TRIGGERED,
+        assignee=alice,
+        labels_json={"service": "checkout", "env": "prod"},
+        triggered_at=timezone.now(),
+    )
+    with patch(
+        "apps.notifications.plugins.slack_app.requests.post",
+        side_effect=[
+            _mk_resp(500, {"ok": False, "error": "server_error"}),
+            _mk_resp(200, {"ok": True, "channel": "C_R1_DEF", "ts": "1700001999.0001"}),
+        ],
+    ) as snap_http:
+        failed = dispatch_channel_notification(
+            ch_sl,
+            build_incident_notification_context(inc_snap),
+            incident=inc_snap,
+            recipients=[alice],
+            schedule_retry=False,
+        )
+        assert failed.status == NotificationLogStatus.FAILED
+        # Create warroom, correlated change, and succeeded AI run AFTER initial send failed
+        IncidentWarRoom.objects.create(
+            workspace=ws,
+            incident=inc_snap,
+            channel=ch_sl,
+            platform="slack",
+            status=WarRoomStatus.ACTIVE,
+            chat_id="C_POST_FAIL",
+            chat_name="WarroomCreatedAfterFailure",
+        )
+        ChangeEvent.objects.create(
+            workspace=ws,
+            title="DeployAfterFailure",
+            service="checkout",
+            env="prod",
+            occurred_at=timezone.now() - timedelta(minutes=2),
+        )
+        AiDiagnosisRun.objects.create(
+            workspace=ws,
+            incident=inc_snap,
+            status=AiRunStatus.SUCCEEDED,
+            output_markdown="AiConclusionAfterFailure line",
+            completed_at=timezone.now(),
+        )
+        retried = execute_retry_notification_log(failed)
+        assert retried.status == NotificationLogStatus.SUCCESS
+
+    retried_blocks = str(snap_http.call_args_list[1].kwargs["json"]["blocks"])
+    assert "WarroomCreatedAfterFailure" not in retried_blocks
+    assert "DeployAfterFailure" not in retried_blocks
+    assert "AiConclusionAfterFailure" not in retried_blocks
+
+    # Active card refresh reads live DB and DOES include all three newly created facts
+    live_spec = build_incident_card_spec(inc_snap)
+    assert live_spec.warroom is not None and live_spec.warroom.chat_name == "WarroomCreatedAfterFailure"
+    assert live_spec.recent_change is not None and live_spec.recent_change.title == "DeployAfterFailure"
+    assert live_spec.ai_summary is not None and "AiConclusionAfterFailure" in " ".join(live_spec.ai_summary.summary_lines)
+

@@ -484,6 +484,12 @@ def _execute_route_grouping_attempt(
                     lambda i=recent_resolved: _broadcast_incident(i, "incident.updated")
                 )
                 transaction.on_commit(lambda aid=alert.id: _broadcast_alert_updated(aid))
+                # QA19-03: Align automatic reopen post-commit linkage with manual reopen_incident
+                from apps.incidents.warroom_linkage import enqueue_incident_reopened_warroom_linkage
+                from apps.notifications.card_sync import enqueue_incident_card_sync
+
+                enqueue_incident_reopened_warroom_linkage(recent_resolved.id)
+                enqueue_incident_card_sync(recent_resolved.id, recent_resolved.workspace_id)
                 _enqueue_incident_initial_dispatch(recent_resolved, wait_seconds=0)
                 return recent_resolved, False
 

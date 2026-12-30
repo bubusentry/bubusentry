@@ -396,6 +396,40 @@ def compute_card_content_hash(spec: IncidentCardSpec) -> str:
     return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
 
 
+def build_incident_card_display_snapshot(incident, *, now=None) -> dict[str, Any]:
+    """
+    Freeze all dynamic auxiliary card display facts at initial notification dispatch time (QA19-06).
+    Explicitly records `None` when warroom / AI summary / recent change did not exist at send time,
+    so retries faithfully replay original business facts while active card refreshes still query live DB.
+    """
+    now = now or timezone.now()
+    ws_settings = getattr(getattr(incident, "workspace", None), "settings", None)
+    ws_policy = resolve_card_policy(ws_settings)
+    recent_change = _find_recent_change(incident, window_minutes=ws_policy["change_window_minutes"], now=now)
+    ai_summary = _find_latest_ai_summary(incident)
+    warroom = _find_active_warroom(incident)
+    return {
+        "frozen": True,
+        "recent_change": asdict(recent_change) if recent_change is not None else None,
+        "ai_summary": asdict(ai_summary) if ai_summary is not None else None,
+        "warroom": asdict(warroom) if warroom is not None else None,
+        "snoozed_until": incident.snoozed_until.isoformat() if getattr(incident, "snoozed_until", None) else "",
+        "mtta_seconds": getattr(incident, "mtta_seconds", None),
+        "mttr_seconds": getattr(incident, "mttr_seconds", None),
+    }
+
+
+def _hydrate_frozen_dataclass(cls, raw: Any):
+    if isinstance(raw, cls):
+        return raw
+    if not isinstance(raw, dict):
+        return None
+    try:
+        return cls(**raw)
+    except (TypeError, ValueError):
+        return None
+
+
 def build_incident_card_spec(
     incident,
     *,
@@ -406,12 +440,14 @@ def build_incident_card_spec(
     postmortem_url: str = "",
     card_version: int | None = None,
     now=None,
+    frozen_display_snapshot: dict[str, Any] | None = None,
 ) -> IncidentCardSpec:
     """Construct a complete, policy-governed `IncidentCardSpec` for an Incident."""
     now = now or timezone.now()
     ws_settings = getattr(getattr(incident, "workspace", None), "settings", None)
     eff_policy = resolve_card_policy(ws_settings, channel_config, policy)
     cap_set = set(capabilities) if capabilities is not None else None
+    use_frozen = isinstance(frozen_display_snapshot, dict) and frozen_display_snapshot.get("frozen") is True
 
     assignee_name = ""
     if incident.assignee:
@@ -430,13 +466,36 @@ def build_incident_card_spec(
         if eff_policy["show_cmdb_summary"]
         else {}
     )
-    recent_change = (
-        _find_recent_change(incident, window_minutes=eff_policy["change_window_minutes"], now=now)
-        if eff_policy["show_recent_change"]
-        else None
-    )
-    ai_summary = _find_latest_ai_summary(incident) if eff_policy["show_ai_summary"] else None
-    warroom = _find_active_warroom(incident) if eff_policy["show_warroom_link"] else None
+    if use_frozen:
+        recent_change = (
+            _hydrate_frozen_dataclass(CardChangeSummary, frozen_display_snapshot.get("recent_change"))
+            if eff_policy["show_recent_change"]
+            else None
+        )
+        ai_summary = (
+            _hydrate_frozen_dataclass(CardAiSummary, frozen_display_snapshot.get("ai_summary"))
+            if eff_policy["show_ai_summary"]
+            else None
+        )
+        warroom = (
+            _hydrate_frozen_dataclass(CardWarRoomSummary, frozen_display_snapshot.get("warroom"))
+            if eff_policy["show_warroom_link"]
+            else None
+        )
+        mtta_seconds = frozen_display_snapshot.get("mtta_seconds")
+        mttr_seconds = frozen_display_snapshot.get("mttr_seconds")
+        snoozed_until = str(frozen_display_snapshot.get("snoozed_until") or "")
+    else:
+        recent_change = (
+            _find_recent_change(incident, window_minutes=eff_policy["change_window_minutes"], now=now)
+            if eff_policy["show_recent_change"]
+            else None
+        )
+        ai_summary = _find_latest_ai_summary(incident) if eff_policy["show_ai_summary"] else None
+        warroom = _find_active_warroom(incident) if eff_policy["show_warroom_link"] else None
+        mtta_seconds = incident.mtta_seconds
+        mttr_seconds = incident.mttr_seconds
+        snoozed_until = incident.snoozed_until.isoformat() if incident.snoozed_until else ""
 
     actions = _build_allowed_actions(
         incident,
@@ -463,9 +522,9 @@ def build_incident_card_spec(
         team_name=team_name,
         triggered_at=incident.triggered_at.isoformat() if incident.triggered_at else "",
         duration_seconds=duration_seconds,
-        mtta_seconds=incident.mtta_seconds,
-        mttr_seconds=incident.mttr_seconds,
-        snoozed_until=incident.snoozed_until.isoformat() if incident.snoozed_until else "",
+        mtta_seconds=mtta_seconds,
+        mttr_seconds=mttr_seconds,
+        snoozed_until=snoozed_until,
         detail_url=detail_url or build_web_url(f"/bubusentry/incidents?incident_id={incident.id}"),
         postmortem_url=postmortem_url or build_web_url(f"/bubusentry/postmortems?incident_id={incident.id}"),
         cmdb_summary=cmdb_summary,
@@ -513,11 +572,13 @@ def build_incident_card_spec_from_context(
     if inc_obj is None:
         return None
 
+    raw_display_snap = context.get("card_display_snapshot")
     spec = build_incident_card_spec(
         inc_obj,
         channel_config=channel_config,
         capabilities=capabilities,
         detail_url=str(context.get("detail_url") or ""),
+        frozen_display_snapshot=raw_display_snap if isinstance(raw_display_snap, dict) else None,
     )
 
     overrides: dict[str, Any] = {}
@@ -540,6 +601,20 @@ def build_incident_card_spec_from_context(
             logger.debug("Ignoring non-integer frozen alert_count=%r", inc_dict.get("alert_count"))
     if context.get("assignee_name"):
         overrides["assignee_name"] = str(context["assignee_name"])
+    if "team_name" in inc_dict or "team_name" in context:
+        overrides["team_name"] = str(inc_dict.get("team_name") or context.get("team_name") or "")
+    # QA19-06: Preserve frozen ownership/labels snapshot on retries so post-mutation DB edits never leak
+    frozen_labels = inc_dict.get("labels") if isinstance(inc_dict.get("labels"), dict) else (
+        inc_dict.get("labels_json") if isinstance(inc_dict.get("labels_json"), dict) else None
+    )
+    if frozen_labels is not None:
+        policy_for_labels = resolve_card_policy(
+            getattr(getattr(inc_obj, "workspace", None), "settings", None),
+            channel_config,
+        )
+        overrides["cmdb_summary"] = (
+            _extract_cmdb_summary(frozen_labels) if policy_for_labels["show_cmdb_summary"] else {}
+        )
 
     if overrides:
         if "status" in overrides or "severity" in overrides:

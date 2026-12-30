@@ -123,16 +123,22 @@ def build_incident_notification_context(
     action_comment: str = "",
     request=None,
 ) -> dict[str, Any]:
+    from .card_spec import build_incident_card_display_snapshot
+
     assignee_name = "待认领"
     if getattr(incident, "assignee", None):
         assignee_name = getattr(incident.assignee, "name", "") or incident.assignee.username
+    team_name = getattr(getattr(incident, "team", None), "name", "") or ""
+    frozen_labels = dict(incident.labels_json or {})
 
     return {
         "event_type": event_type,
         "assignee_name": assignee_name,
+        "team_name": team_name,
         "actor_name": actor_name or assignee_name,
         "action_comment": action_comment,
         "detail_url": build_web_url(f"/bubusentry/incidents?incident_id={incident.id}", request=request),
+        "card_display_snapshot": build_incident_card_display_snapshot(incident),
         "incident": {
             "id": incident.id,
             "incident_no": incident.incident_no,
@@ -140,12 +146,13 @@ def build_incident_notification_context(
             "description": incident.description,
             "severity": incident.severity,
             "status": incident.status,
-            "host": (incident.labels_json or {}).get("host", ""),
+            "team_name": team_name,
+            "host": frozen_labels.get("host", ""),
             "alert_count": incident.alert_count,
             "current_escalation_level": incident.current_escalation_level,
             "mtta_seconds": incident.mtta_seconds,
             "mttr_seconds": incident.mttr_seconds,
-            "labels": incident.labels_json or {},
+            "labels": frozen_labels,
         },
     }
 

@@ -105,19 +105,19 @@ def _try_create_remote_im_group(
     channel: NotificationChannel,
     chat_name: str,
     members: list[Any],
-) -> tuple[str, str, str, bool]:
+) -> tuple[str, str, str, bool, list[int] | None]:
     """
     Delegate War Room group creation or bound-chat resolution strictly to the channel plugin (AGENTS.md Rule 11).
-    Returns `(chat_id, join_url, note, remote_group_created)`. Never raises unhandled exceptions.
+    Returns `(chat_id, join_url, note, remote_group_created, confirmed_member_user_ids)`. Never raises unhandled exceptions.
     """
     if not _is_channel_active(channel):
-        return "", "", "所选 IM 通知渠道已停用，未发起远端建群", False
+        return "", "", "所选 IM 通知渠道已停用，未发起远端建群", False, []
 
     plugin = channel_plugin_registry.get_or_none(channel.channel_type)
     if plugin is None:
-        return "", "", f"通知渠道类型「{channel.channel_type}」未注册插件", False
+        return "", "", f"通知渠道类型「{channel.channel_type}」未注册插件", False, []
     if not plugin.has_capability("warroom"):
-        return "", "", f"通知渠道「{channel.name}」未声明作战室能力 (warroom)", False
+        return "", "", f"通知渠道「{channel.name}」未声明作战室能力 (warroom)", False, []
 
     cfg = channel.get_decrypted_config()
     extra_secrets = plugin.sensitive_values_from_config(cfg)
@@ -128,16 +128,23 @@ def _try_create_remote_im_group(
             chat_name=chat_name,
             members=members,
         )
+        raw_confirmed = getattr(res, "confirmed_member_user_ids", None)
+        confirmed_ids = (
+            [int(uid) for uid in raw_confirmed if str(uid).isdigit()]
+            if isinstance(raw_confirmed, list)
+            else None
+        )
         return (
             str(res.chat_id or ""),
             str(res.join_url or ""),
             _sanitize_warroom_error(res.note, max_len=300, extra_secrets=extra_secrets),
             bool(res.remote_created),
+            confirmed_ids,
         )
     except Exception as exc:
         safe_exc = _sanitize_warroom_error(exc, max_len=300, extra_secrets=extra_secrets)
         logger.info("Plugin warroom group creation fell back to local binding (ch=%s): %s", channel.id, safe_exc)
-        return "", "", f"远端建群异常（已降级为本地/绑定作战室）：{safe_exc}", False
+        return "", "", f"远端建群异常（已降级为本地/绑定作战室）：{safe_exc}", False, []
 
 
 def _dispatch_warroom_im_announcement(
@@ -284,17 +291,57 @@ def _unpack_announcement_result(res: Any) -> tuple[bool | None, str, str]:
     return False, "unexpected announcement result", NotificationLogStatus.FAILED
 
 
-def _unpack_remote_group_result(res: Any) -> tuple[str, str, str, bool]:
-    """Accept 4-tuple `(chat_id, join_url, note, remote_created)` or dict payload from mocks."""
+def _unpack_remote_group_result(res: Any) -> tuple[str, str, str, bool, list[int] | None]:
+    """Accept 5-tuple, legacy 4-tuple, or dict payload from plugins/mocks (QA19-02)."""
     if isinstance(res, dict):
+        raw_conf = res.get("confirmed_member_user_ids")
+        conf = [int(uid) for uid in raw_conf if str(uid).isdigit()] if isinstance(raw_conf, list) else None
         return (
             str(res.get("chat_id") or ""),
             str(res.get("chat_url") or res.get("join_url") or ""),
             str(res.get("note") or res.get("error") or ""),
             bool(res.get("remote_created", False)),
+            conf,
         )
+    if isinstance(res, tuple) and len(res) >= 5:
+        chat_id, remote_url, note, remote_created, raw_conf = res[:5]
+        conf = [int(uid) for uid in raw_conf if str(uid).isdigit()] if isinstance(raw_conf, list) else None
+        return str(chat_id or ""), str(remote_url or ""), str(note or ""), bool(remote_created), conf
     chat_id, remote_url, note, remote_created = res
-    return str(chat_id or ""), str(remote_url or ""), str(note or ""), bool(remote_created)
+    return str(chat_id or ""), str(remote_url or ""), str(note or ""), bool(remote_created), None
+
+
+def _resolve_confirmed_warroom_members(
+    channel: NotificationChannel | None,
+    candidate_member_ids: list[int],
+    *,
+    remote_created: bool,
+    confirmed_member_ids: list[int] | None,
+) -> list[int]:
+    """
+    QA19-02 invariant: member confirmation belongs strictly to the active (channel_id, chat_id).
+    Never infer membership from UserExternalIdentity; only trust explicit plugin confirmation.
+    """
+    if channel is None:
+        return list(dict.fromkeys(candidate_member_ids))
+    if not remote_created or confirmed_member_ids is None:
+        return []
+    return list(dict.fromkeys(int(uid) for uid in confirmed_member_ids if str(uid).isdigit()))
+
+
+def _apply_target_member_reset(
+    meta: dict[str, Any],
+    candidate_ids: list[int],
+    confirmed_ids: list[int],
+) -> None:
+    meta["invited_candidate_user_ids"] = list(dict.fromkeys(candidate_ids))
+    meta.pop("last_member_sync_at", None)
+    meta.pop("last_member_sync_reason", None)
+    unconfirmed = [uid for uid in candidate_ids if uid not in set(confirmed_ids)]
+    if unconfirmed:
+        meta["unconfirmed_member_user_ids"] = unconfirmed
+    else:
+        meta.pop("unconfirmed_member_user_ids", None)
 
 
 def notify_warroom_im(warroom: IncidentWarRoom, *, actor=None, request=None) -> tuple[bool, str]:
@@ -336,26 +383,19 @@ def _resolve_warroom_chat_target(
     custom_chat_id: str = "",
     custom_join_url: str = "",
     fallback_to_bound_chat: bool = False,
-) -> tuple[str, str, str, bool]:
+) -> tuple[str, str, str, bool, list[int] | None]:
     """
-    Resolve the persisted War Room `(chat_id, join_url, note, remote_created)` consistently across
-    initial creation AND channel switching (S17.1-01):
-      1. Explicit `custom_chat_id` is always persisted verbatim.
-      2. Otherwise, ask the registered plugin (`_try_create_remote_im_group`):
-         - Auto-group plugins return real created `chat_id` on success, or `""` on failure.
-         - Bound-group plugins (without `warroom_create_group`) return their configured bound `chat_id`.
-      3. When an auto-group plugin fails, NEVER silently redirect to a default group unless the caller
-         explicitly set `fallback_to_bound_chat=True` — and even then, persist the real bound `chat_id`
-         so announcements, archives, retries, and ChatOps commands always match the exact same session.
+    Resolve the persisted War Room `(chat_id, join_url, note, remote_created, confirmed_member_ids)`
+    consistently across initial creation AND channel switching (S17.1-01 / QA19-02).
     """
     chat_id = (custom_chat_id or "").strip()
     join_url = (custom_join_url or "").strip()
     if chat_id:
-        return chat_id, join_url, "已绑定指定 IM 作战群", False
+        return chat_id, join_url, "已绑定指定 IM 作战群", False, []
     if channel is None:
-        return "", join_url, "已创建站内作战室", False
+        return "", join_url, "已创建站内作战室", False, None
 
-    chat_id, remote_url, note, remote_created = _unpack_remote_group_result(
+    chat_id, remote_url, note, remote_created, confirmed_ids = _unpack_remote_group_result(
         _try_create_remote_im_group(channel, room_name, members)
     )
     if remote_url and not join_url:
@@ -368,8 +408,9 @@ def _resolve_warroom_chat_target(
             if bound_chat:
                 chat_id = bound_chat
                 note = f"远端建群未成功，已按显式授权绑定渠道已有群聊（{bound_chat}）"
+                confirmed_ids = []
 
-    return chat_id, join_url, note, remote_created
+    return chat_id, join_url, note, remote_created, confirmed_ids
 
 
 def create_incident_warroom(
@@ -434,12 +475,13 @@ def _create_incident_warroom_locked(
 
         clean_custom_chat = (custom_chat_id or "").strip()
         if channel is not None and existing.channel_id != channel.id:
-            # WR-03 & S17.1-01: Reset stale chat_id & join_url from previous channel and resolve cleanly
+            # WR-03 & S17.1-01 & QA19-02: Reset stale chat_id, join_url & member confirmations for new target
             existing.channel = channel
             existing.platform = _infer_platform(channel)
             members = _collect_warroom_members(incident)
+            cand_ids = [u.id for u in members if getattr(u, "id", None) is not None]
             room_title = existing.chat_name or f"[{incident.severity}] {incident.incident_no} {incident.title[:32]}"
-            new_chat_id, new_join_url, switch_note, remote_created = _resolve_warroom_chat_target(
+            new_chat_id, new_join_url, switch_note, remote_created, new_conf_ids = _resolve_warroom_chat_target(
                 channel,
                 room_name=room_title,
                 members=members,
@@ -451,6 +493,10 @@ def _create_incident_warroom_locked(
                 new_chat_id = f"wr_{incident.incident_no}_{uuid.uuid4().hex[:6]}"
             existing.chat_id = new_chat_id
             existing.join_url = new_join_url[:512]
+            existing.member_user_ids = _resolve_confirmed_warroom_members(
+                channel, cand_ids, remote_created=remote_created, confirmed_member_ids=new_conf_ids
+            )
+            _apply_target_member_reset(meta, cand_ids, existing.member_user_ids)
             meta["create_note"] = switch_note
             meta["remote_group_created"] = remote_created
             meta.pop("welcome_sent_at", None)
@@ -458,12 +504,16 @@ def _create_incident_warroom_locked(
             meta["im_push_ok"] = None
             meta["im_push_error"] = ""
             existing.meta = meta
-            changed_fields.extend(["channel", "platform", "chat_id", "join_url", "meta"])
+            changed_fields.extend(["channel", "platform", "chat_id", "join_url", "member_user_ids", "meta"])
             channel_changed = True
         elif clean_custom_chat and clean_custom_chat != existing.chat_id:
-            # Allow explicit rebinding of an existing real group ID & ALWAYS clear/replace stale join_url (WR-03)
+            # Allow explicit rebinding of a different real group ID & reset old chat's member confirmations (QA19-02)
+            members = _collect_warroom_members(incident)
+            cand_ids = [u.id for u in members if getattr(u, "id", None) is not None]
             existing.chat_id = clean_custom_chat
             existing.join_url = (custom_join_url or "").strip()[:512]
+            existing.member_user_ids = []
+            _apply_target_member_reset(meta, cand_ids, [])
             meta["create_note"] = "已绑定指定 IM 作战群"
             meta["remote_group_created"] = False
             meta.pop("welcome_sent_at", None)
@@ -471,25 +521,24 @@ def _create_incident_warroom_locked(
             meta["im_push_ok"] = None
             meta["im_push_error"] = ""
             existing.meta = meta
-            changed_fields.extend(["chat_id", "join_url", "meta"])
+            changed_fields.extend(["chat_id", "join_url", "member_user_ids", "meta"])
             chat_rebound = True
         elif (
             existing.channel is not None
             and (existing.chat_id or "").startswith("wr_")
             and (fallback_to_bound_chat or retry_create_group)
         ):
-            # Explicit recovery from a previous auto-group failure on the same channel (P2 WR-03):
-            #   - `fallback_to_bound_chat=True` binds the channel's configured group immediately without re-creating.
-            #   - `retry_create_group=True` explicitly retries remote group creation.
             active_ch = channel or existing.channel
             new_chat_id = ""
             new_join_url = ""
             rec_note = ""
             remote_created = False
+            rec_conf_ids: list[int] | None = []
+            members = _collect_warroom_members(incident)
+            cand_ids = [u.id for u in members if getattr(u, "id", None) is not None]
             if retry_create_group:
-                members = _collect_warroom_members(incident)
                 room_title = existing.chat_name or f"[{incident.severity}] {incident.incident_no} {incident.title[:32]}"
-                new_chat_id, new_join_url, rec_note, remote_created = _resolve_warroom_chat_target(
+                new_chat_id, new_join_url, rec_note, remote_created, rec_conf_ids = _resolve_warroom_chat_target(
                     active_ch,
                     room_name=room_title,
                     members=members,
@@ -508,6 +557,10 @@ def _create_incident_warroom_locked(
             if new_chat_id and new_chat_id != existing.chat_id:
                 existing.chat_id = new_chat_id
                 existing.join_url = new_join_url[:512]
+                existing.member_user_ids = _resolve_confirmed_warroom_members(
+                    active_ch, cand_ids, remote_created=remote_created, confirmed_member_ids=rec_conf_ids
+                )
+                _apply_target_member_reset(meta, cand_ids, existing.member_user_ids)
                 meta["create_note"] = rec_note
                 meta["remote_group_created"] = remote_created
                 meta.pop("welcome_sent_at", None)
@@ -515,7 +568,7 @@ def _create_incident_warroom_locked(
                 meta["im_push_ok"] = None
                 meta["im_push_error"] = ""
                 existing.meta = meta
-                changed_fields.extend(["chat_id", "join_url", "meta"])
+                changed_fields.extend(["chat_id", "join_url", "member_user_ids", "meta"])
                 chat_rebound = True
 
         if changed_fields:
@@ -572,7 +625,7 @@ def _create_incident_warroom_locked(
     room_name = (chat_name or "").strip() or f"[{incident.severity}] {incident.incident_no} {incident.title[:32]}"
     platform = _infer_platform(channel)
 
-    chat_id, join_url, note, remote_group_created = _resolve_warroom_chat_target(
+    chat_id, join_url, note, remote_group_created, confirmed_member_ids = _resolve_warroom_chat_target(
         channel,
         room_name=room_name,
         members=members,
@@ -583,6 +636,22 @@ def _create_incident_warroom_locked(
     if not chat_id:
         chat_id = f"wr_{incident.incident_no}_{uuid.uuid4().hex[:6]}"
 
+    candidate_member_ids = [u.id for u in members if getattr(u, "id", None) is not None]
+    initial_member_ids = _resolve_confirmed_warroom_members(
+        channel,
+        candidate_member_ids,
+        remote_created=remote_group_created,
+        confirmed_member_ids=confirmed_member_ids,
+    )
+    initial_meta: dict[str, Any] = {
+        "create_note": note,
+        "remote_group_created": remote_group_created,
+        "im_push_ok": None,
+        "im_push_status": "",
+        "im_push_error": "",
+    }
+    _apply_target_member_reset(initial_meta, candidate_member_ids, initial_member_ids)
+
     wr = IncidentWarRoom.objects.create(
         workspace_id=incident.workspace_id,
         incident=incident,
@@ -592,14 +661,8 @@ def _create_incident_warroom_locked(
         chat_name=room_name[:160],
         join_url=join_url[:512],
         status=WarRoomStatus.ACTIVE,
-        member_user_ids=[u.id for u in members if getattr(u, "id", None) is not None],
-        meta={
-            "create_note": note,
-            "remote_group_created": remote_group_created,
-            "im_push_ok": None,
-            "im_push_status": "",
-            "im_push_error": "",
-        },
+        member_user_ids=initial_member_ids,
+        meta=initial_meta,
         created_by=actor if actor and getattr(actor, "is_authenticated", False) else None,
     )
 

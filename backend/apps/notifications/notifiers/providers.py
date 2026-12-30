@@ -258,6 +258,8 @@ class WeComAppNotifier(BaseNotifier):
             )
             body = _safe_resp_json(resp)
             if resp.status_code == 200 and isinstance(body, dict) and "errcode" in body:
+                from apps.common.secrets import encrypt_prefixed_secret
+
                 ok = body.get("errcode") == 0
                 ext_id = str(body.get("msgid") or "").strip()
                 response_code = str(body.get("response_code") or "").strip()
@@ -273,14 +275,17 @@ class WeComAppNotifier(BaseNotifier):
                     "task_id": str(template_card.get("task_id") or task_id),
                 }
                 if response_code:
-                    rcpt_meta["response_code"] = response_code
+                    # QA19-01: Never persist plaintext ephemeral response_code in DB or logs
+                    rcpt_meta["response_code"] = encrypt_prefixed_secret(response_code)
                     rcpt_meta["response_code_issued_at"] = int(time.time())
                     rcpt_meta["response_code_used"] = False
+                safe_body_dict = {k: v for k, v in body.items() if str(k).lower() != "response_code"}
+                safe_resp_body = json.dumps(safe_body_dict, ensure_ascii=False)[:1000]
                 return NotificationResult(
                     success=ok,
                     recipient=touser,
                     payload=payload,
-                    response_body=(resp.text or "")[:1000],
+                    response_body=safe_resp_body,
                     error="" if ok else str(body.get("errmsg") or f"errcode={body.get('errcode')}"),
                     delivery_status="success" if ok else "failed",
                     external_message_id=ext_id,
