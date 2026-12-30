@@ -125,7 +125,8 @@ def _sign_slack(secret: str, ts: str, raw_body: bytes) -> str:
 
 
 @pytest.mark.django_db
-def test_slack_block_kit_rendering_rbac_channel_name_and_retry_fidelity():
+def test_slack_block_kit_rendering_rbac_channel_name_and_retry_fidelity(settings):
+    settings.BUBUSENTRY_WEB_BASE_URL = "https://ops.example.com"
     ws_a = Workspace.objects.create(name="S1906 WS A", slug="s1906-ws-a")
     ws_b = Workspace.objects.create(name="S1906 WS B", slug="s1906-ws-b")
 
