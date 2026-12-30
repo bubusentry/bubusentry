@@ -49,6 +49,46 @@ export interface WorkspaceAlertCapabilities {
 	policy: WorkspaceAlertPolicy;
 }
 
+export type ImCardActionCode =
+	| 'ack'
+	| 'resolve'
+	| 'snooze'
+	| 'reassign'
+	| 'severity'
+	| 'create_warroom'
+	| 'ai_triage';
+
+export interface WorkspaceImCardPolicy {
+	show_cmdb_summary: boolean;
+	show_recent_change: boolean;
+	show_ai_summary: boolean;
+	show_warroom_link: boolean;
+	change_window_minutes: number;
+	enabled_actions: ImCardActionCode[];
+}
+
+export interface WorkspaceWarRoomPolicy {
+	auto_sync_members_on_reassign: boolean;
+	auto_sync_members_on_escalate: boolean;
+	rename_on_resolve: boolean;
+	resolved_name_prefix: string;
+	auto_archive_after_days: number;
+}
+
+export interface WorkspaceImCollabPolicyResponse {
+	workspace_id: number;
+	im_card_policy: WorkspaceImCardPolicy;
+	warroom_policy: WorkspaceWarRoomPolicy;
+	defaults: {
+		im_card_policy: WorkspaceImCardPolicy;
+		warroom_policy: WorkspaceWarRoomPolicy;
+	};
+	allowed_card_actions: ImCardActionCode[];
+	capabilities: {
+		can_configure: boolean;
+	};
+}
+
 export interface WorkspaceRbacGrantItem {
 	id?: string;
 	subject_type: 'role' | 'dept';
@@ -332,6 +372,18 @@ export const workspaceApi = {
 		capabilities: WorkspaceAlertCapabilities;
 	}> {
 		return bubuClient.patch(`/api/v1/workspaces/${workspaceId}/alert-policy/`, { policy });
+	},
+	getImCollabPolicy(workspaceId: number): Promise<WorkspaceImCollabPolicyResponse> {
+		return bubuClient.get(`/api/v1/workspaces/${workspaceId}/im-collab-policy/`);
+	},
+	updateImCollabPolicy(
+		workspaceId: number,
+		payload: {
+			im_card_policy?: Partial<WorkspaceImCardPolicy>;
+			warroom_policy?: Partial<WorkspaceWarRoomPolicy>;
+		}
+	): Promise<WorkspaceImCollabPolicyResponse> {
+		return bubuClient.patch(`/api/v1/workspaces/${workspaceId}/im-collab-policy/`, payload);
 	},
 	getRbacGrants(workspaceId: number): Promise<{
 		workspace_id: number;

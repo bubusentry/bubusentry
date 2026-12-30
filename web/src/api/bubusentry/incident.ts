@@ -186,7 +186,11 @@ export const incidentApi = {
 	topology(id: number): Promise<IncidentTopologySummary> {
 		return bubuClient.get(`/api/v1/incidents/${id}/topology/`);
 	},
-	getWarRoom(id: number): Promise<{ exists: boolean; warroom: IncidentWarRoomItem | null }> {
+	getWarRoom(id: number): Promise<{
+		exists: boolean;
+		warroom: IncidentWarRoomItem | null;
+		card_receipts?: IncidentCardReceiptItem[];
+	}> {
 		return bubuClient.get(`/api/v1/incidents/${id}/warroom/`);
 	},
 	createWarRoom(
@@ -199,8 +203,27 @@ export const incidentApi = {
 			retry_create_group?: boolean;
 			fallback_to_bound_chat?: boolean;
 		}
-	): Promise<{ exists: boolean; created: boolean; warroom: IncidentWarRoomItem }> {
+	): Promise<{
+		exists: boolean;
+		created: boolean;
+		warroom: IncidentWarRoomItem;
+		card_receipts?: IncidentCardReceiptItem[];
+	}> {
 		return bubuClient.post(`/api/v1/incidents/${id}/warroom/`, data);
+	},
+	syncWarRoomCards(id: number): Promise<{
+		ok: boolean;
+		summary: {
+			total?: number;
+			synced: number;
+			skipped: number;
+			expired: number;
+			failed: number;
+			stale_dropped?: number;
+		};
+		card_receipts: IncidentCardReceiptItem[];
+	}> {
+		return bubuClient.post(`/api/v1/incidents/${id}/warroom/sync-cards/`);
 	},
 	archiveWarRoom(id: number): Promise<{
 		ok: boolean;
@@ -429,6 +452,24 @@ export interface IncidentTopologySummary {
 	summary_text: string;
 }
 
+export type CardSyncStatusCode = 'active' | 'synced' | 'skipped' | 'failed' | 'expired';
+
+export interface IncidentCardReceiptItem {
+	id: number;
+	channel_id: number;
+	channel_name: string;
+	channel_type: string;
+	platform: string;
+	target_kind: string;
+	target_id: string;
+	external_message_id: string;
+	sync_status: CardSyncStatusCode;
+	card_version: number;
+	last_synced_at: string | null;
+	last_sync_error: string;
+	updated_at: string;
+}
+
 export interface IncidentWarRoomItem {
 	id: number;
 	incident: number;
@@ -443,6 +484,7 @@ export interface IncidentWarRoomItem {
 	meta: Record<string, any>;
 	gateway_required?: boolean;
 	gateway_online?: boolean;
+	scheduled_archive_at?: string | null;
 	created_at: string;
 	archived_at: string | null;
 }

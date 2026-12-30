@@ -3,6 +3,7 @@ import { ref } from 'vue';
 import { useI18n } from 'vue-i18n';
 import type { AlertItem } from '/@/api/bubusentry/alert';
 import type {
+	IncidentCardReceiptItem,
 	IncidentItem,
 	IncidentTimelineItem,
 	IncidentTopologySummary,
@@ -34,6 +35,7 @@ defineProps<{
 	incidentTopology: IncidentTopologySummary | null;
 	similarIncidents: SimilarIncidentItem[];
 	incidentWarRoom: IncidentWarRoomItem | null;
+	incidentCardReceipts: IncidentCardReceiptItem[];
 	commentInput: string;
 	commentSubmitting: boolean;
 	expandedTimelineIds: Record<number, boolean>;
@@ -48,6 +50,7 @@ defineProps<{
 	warroomChannelOptionLabel: (c: NotificationChannelItem) => string;
 	warroomCreating: boolean;
 	warroomNotifying: boolean;
+	cardSyncing: boolean;
 	warroomCmdInput: string;
 	warroomCmdSending: boolean;
 	warroomLastReply: string;
@@ -83,6 +86,7 @@ const emit = defineEmits<{
 	(e: 'warroom-create'): void;
 	(e: 'warroom-recover', mode: 'retry_create_group' | 'fallback_to_bound_chat'): void;
 	(e: 'warroom-notify'): void;
+	(e: 'warroom-sync-cards'): void;
 	(e: 'warroom-send-cmd', cmd?: string): void;
 	(e: 'warroom-archive'): void;
 }>();
@@ -421,19 +425,23 @@ defineExpose({ refreshAiPanel, scrollTabsIntoView });
 						:warroom-channel-id="warroomChannelId"
 						:warroom-cmd-input="warroomCmdInput"
 						:incident-war-room="incidentWarRoom"
+						:card-receipts="incidentCardReceipts"
 						:can-handle="canHandle"
 						:warroom-eligible-channels="warroomEligibleChannels"
 						:warroom-channel-option-label="warroomChannelOptionLabel"
 						:warroom-creating="warroomCreating"
 						:warroom-notifying="warroomNotifying"
+						:card-syncing="cardSyncing"
 						:warroom-cmd-sending="warroomCmdSending"
 						:warroom-last-reply="warroomLastReply"
+						:format-time="formatTime"
 						:is-war-room-unbound="isWarRoomUnbound"
 						@update:warroom-channel-id="(v) => emit('update:warroomChannelId', v)"
 						@update:warroom-cmd-input="(v) => emit('update:warroomCmdInput', v)"
 						@create="emit('warroom-create')"
 						@recover="(m) => emit('warroom-recover', m)"
 						@notify="emit('warroom-notify')"
+						@sync-cards="emit('warroom-sync-cards')"
 						@send-cmd="(c) => emit('warroom-send-cmd', c)"
 						@archive="emit('warroom-archive')"
 					/>

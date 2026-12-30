@@ -587,6 +587,7 @@ class IncidentViewSet(
     @extend_schema(summary="查看或拉起故障专属作战室 (War Room / ChatOps)")
     @action(detail=True, methods=["get", "post"], url_path="warroom")
     def warroom(self, request, pk=None):
+        from apps.notifications.card_sync import serialize_incident_card_receipts
         from apps.notifications.models import ChannelGatewayState, NotificationChannel
         from apps.notifications.plugins import channel_plugin_registry
 
@@ -615,16 +616,18 @@ class IncidentViewSet(
                 "meta": wr_obj.meta,
                 "gateway_required": gw_required,
                 "gateway_online": gw_online,
+                "scheduled_archive_at": wr_obj.scheduled_archive_at,
                 "created_at": wr_obj.created_at,
                 "archived_at": wr_obj.archived_at,
             }
 
         incident = self.get_object()
         if request.method == "GET":
+            receipts = serialize_incident_card_receipts(incident.id, workspace_id=incident.workspace_id)
             wr = IncidentWarRoom.objects.select_related("channel").filter(incident=incident).first()
             if not wr:
-                return Response({"exists": False, "warroom": None})
-            return Response({"exists": True, "warroom": _serialize_warroom(wr)})
+                return Response({"exists": False, "warroom": None, "card_receipts": receipts})
+            return Response({"exists": True, "warroom": _serialize_warroom(wr), "card_receipts": receipts})
 
         data = request.data if isinstance(request.data, dict) else {}
         channel = None
@@ -662,9 +665,23 @@ class IncidentViewSet(
                 "exists": True,
                 "created": created,
                 "warroom": _serialize_warroom(wr),
+                "card_receipts": serialize_incident_card_receipts(incident.id, workspace_id=incident.workspace_id),
             },
             status=status.HTTP_201_CREATED if created else status.HTTP_200_OK,
         )
+
+    @extend_schema(summary="手动刷新当前故障单所有活跃 IM 交互卡片状态 (S19-07)")
+    @action(detail=True, methods=["post"], url_path="warroom/sync-cards")
+    def warroom_sync_cards(self, request, pk=None):
+        from apps.notifications.card_sync import (
+            serialize_incident_card_receipts,
+            sync_incident_cards_impl,
+        )
+
+        incident = self.get_object()
+        summary = sync_incident_cards_impl(incident.id, workspace_id=incident.workspace_id)
+        receipts = serialize_incident_card_receipts(incident.id, workspace_id=incident.workspace_id)
+        return Response({"ok": True, "summary": summary, "card_receipts": receipts}, status=status.HTTP_200_OK)
 
     @extend_schema(summary="重新推送作战室启动卡片至已绑定的 IM 群聊")
     @action(detail=True, methods=["post"], url_path="warroom/notify")

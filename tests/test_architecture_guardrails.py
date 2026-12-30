@@ -557,6 +557,25 @@ class TestArchitectureGuardrails:
             assert (REPO_ROOT / "web/src/views/bubusentry/incidents" / comp).is_file(), f"Missing {comp}"
             assert comp in incidents_body_src, f"IncidentDetailBody.vue must import {comp}"
 
+        # Sprint 19-07 nested subcomponents (must stay modular & <= 800 lines)
+        for rel_parent, rel_child in (
+            (
+                "web/src/views/bubusentry/workspaces/WorkspacePolicyTab.vue",
+                "web/src/views/bubusentry/workspaces/WorkspaceImCollabPolicyCard.vue",
+            ),
+            (
+                "web/src/views/bubusentry/incidents/IncidentWarroomTab.vue",
+                "web/src/views/bubusentry/incidents/IncidentCardReceiptsPanel.vue",
+            ),
+        ):
+            child_path = REPO_ROOT / rel_child
+            assert child_path.is_file(), f"Missing {rel_child}"
+            child_lines = len(child_path.read_text(encoding="utf-8").splitlines())
+            assert child_lines <= 800, f"{rel_child} exceeded 800 lines ({child_lines})"
+            assert child_path.name in (REPO_ROOT / rel_parent).read_text(encoding="utf-8"), (
+                f"{rel_parent} must import {child_path.name}"
+            )
+
         modular_frontend_shells = {
             "notifications": (
                 "NotificationChannelsTab.vue",

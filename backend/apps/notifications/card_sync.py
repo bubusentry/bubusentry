@@ -376,3 +376,41 @@ def sync_incident_cards_impl(
             summary["failed"] += 1
 
     return summary
+
+
+def serialize_incident_card_receipts(
+    incident_id: int,
+    *,
+    workspace_id: int,
+    limit: int = 50,
+) -> list[dict[str, Any]]:
+    """Return strictly whitelisted, secret-free card sync receipt summaries for UI inspection (S19-07).
+
+    NEVER exposes `IncidentMessageReceipt.meta` (which may hold provider-specific single-use
+    tokens such as WeCom `response_code`).
+    """
+    rows = (
+        IncidentMessageReceipt.objects.select_related("channel")
+        .filter(workspace_id=workspace_id, incident_id=incident_id)
+        .order_by("-updated_at", "-id")[: max(1, min(int(limit), 100))]
+    )
+    items: list[dict[str, Any]] = []
+    for r in rows:
+        items.append(
+            {
+                "id": r.id,
+                "channel_id": r.channel_id,
+                "channel_name": r.channel.name if r.channel else "",
+                "channel_type": r.channel.channel_type if r.channel else "",
+                "platform": r.platform,
+                "target_kind": r.target_kind,
+                "target_id": r.chat_id or r.recipient_external_id,
+                "external_message_id": r.external_message_id,
+                "sync_status": r.sync_status,
+                "card_version": r.card_version,
+                "last_synced_at": r.last_synced_at,
+                "last_sync_error": r.last_sync_error,
+                "updated_at": r.updated_at,
+            }
+        )
+    return items
