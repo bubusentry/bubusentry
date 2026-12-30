@@ -441,17 +441,19 @@
 
 > 以下迭代独立于 V1.1 封版验收范围（Sprint 1–18），聚焦值班人员在移动端/IM 群内「3 秒看懂现场 + 1 次点击处置」的响应效率，严格遵循 `AGENTS.md` 边界与规范 3/5/7/11（复用领域服务、零厂商硬编码、模型输出不构成授权）。
 
-### Sprint 19 · 富交互 IM 故障卡片与零单号作战体验 📋 规划中
+### Sprint 19 · 全平台富交互 IM 故障卡片与作战室双向联动（7 批分步推进）🚧 进行中
 
-- **S19-01 · 统一富卡片领域模型与插件渲染契约**
-  - 领域层输出平台无关的 `IncidentCardSpec`（影响面与 CMDB 归属摘要、触发值/持续时长、近 30 分钟最近一条关联发布变更、可选 AI 只读研判 2 行摘要及证据计数、当前允许动作集），由 `feishu_ws` / `wecom_aibot` / `dingtalk_stream` 等插件依据各自能力声明自适应渲染，业务层严禁出现厂商分支。
-  - 支持用户按空间/渠道配置卡片信息模块显隐与默认动作组合（配置权归用户，无 CMDB/变更/AI 时平滑省略不占位）。
-- **S19-02 · 卡片内高频扩展动作（复用领域服务与权限/审计护栏）**
-  - 在现有「认领接手 / 标记解决」基础上，按平台控件能力（如飞书卡片下拉选择/弹窗表单、企微 `button_selection`/多按钮）扩展 **暂缓静默（15m / 1h / 4h）**、**调整级别（P0–P3）**、**转派负责人/团队**、**一键拉起作战群**、**触发只读 AI 研判** 与 **执行已显式授权的响应自动化**。
-  - 所有动作统一汇聚 `execute_inbound_intent` 与现有领域服务，严格校验权威外部身份、空间角色权限、状态流转与操作审计，无权限或状态冲突时在卡片/回执中清晰提示原因且不破坏原按钮。
-- **S19-03 · 跨入口卡片原地刷新与专属作战群零单号归档**
-  - 故障在 Web 控制台、OpenAPI/MCP、卡片按钮或群指令任一入口发生认领/转派/改级/解决后，按 `external_message_id` / `task_id` 异步刷新已发出的 IM 交互卡片（展示最新负责人、MTTA/MTTR 与状态），消除群内重复认领。
-  - 在自动创建的「一故障一群」专属作战室中支持免输单号推进进展，并支持通过引用/表情标记将关键排障消息自动收入故障时间线与复盘草稿。
+- **S19-01 · 前置拆解 + 富卡片领域契约与回执索引底座（零厂商代码）✅ 已完成**
+  - 先拆后堆（守 Gate 11）：拆出 `apps/incidents/warroom_chatops.py`（`warroom.py` 989 → 699 行）与 `apps/incidents/merge_commands.py`（`commands.py` 998 → 692 行），保留全部原有导出并纳入 Gate 9/10 永久守卫。
+  - 沉淀平台无关 `IncidentCardSpec`（`apps/notifications/card_spec.py`）与可配置 `im_card_policy` 解析，无 CMDB/变更/AI 依赖时平滑省略不占位；新增双库兼容回执索引表 `IncidentMessageReceipt`（唯一约束 `(channel, external_message_id)` + 单调 `card_version`）。
+  - 在 `BaseChannelPlugin` 扩展 4 项显式能力与默认 Fail-Closed/显式跳过契约：`card_update`、`warroom_sync_members`、`warroom_rename_group`、`warroom_archive_group`。
+- **S19-02 · 统一入站动作扩展 + 跨入口异步原地刷卡引擎 + 成员/关单/显式收录核心联动 📋 待开工**
+  - 扩展 `execute_inbound_intent` 支持暂缓（15m/1h/4h）、改级（P0–P3）、转派、卡片一键拉群、触发只读 AI 研判；建立 `card_sync.py` 跨入口 `on_commit` 单调刷卡引擎、升级/转派自动补拉成员（只增不踢）、结案改名与可选延迟归档、以及零单号指令与显式时间线收录服务。
+- **S19-03 · 飞书 WebSocket 插件全能力标杆打通（`feishu_ws` 先拆后堆 + `feishu_card.py`）📋 待开工**
+- **S19-04 · 企业微信双插件打通（`wecom_app` + `wecom_aibot` 先拆后堆 + 超窗显式跳过语义）📋 待开工**
+- **S19-05 · 钉钉 Stream 插件全能力打通（`dingtalk_stream` 先拆后堆 + 可选场景群模板 ID 配置化建群/拉人）📋 待开工**
+- **S19-06 · 新增原生 Slack 双向交互与作战室插件（`slack_app` + `slack_blocks.py`，Socket Mode/HTTP 双模 + 双语元数据）📋 待开工**
+- **S19-07 · 前端配置化收口、作战室同步状态可见性与全矩阵验收 📋 待开工**
 
 ---
 
