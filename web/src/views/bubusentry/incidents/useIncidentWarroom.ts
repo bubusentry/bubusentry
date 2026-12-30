@@ -1,6 +1,11 @@
 import { computed, ref, type Ref } from 'vue';
 import { ElMessage } from 'element-plus';
-import { incidentApi, type IncidentItem, type IncidentWarRoomItem } from '/@/api/bubusentry/incident';
+import {
+	incidentApi,
+	type IncidentCardReceiptItem,
+	type IncidentItem,
+	type IncidentWarRoomItem,
+} from '/@/api/bubusentry/incident';
 import type { NotificationChannelItem } from '/@/api/bubusentry/oncall';
 
 export function hasChannelCapability(c: NotificationChannelItem, cap: string): boolean {
@@ -27,14 +32,24 @@ export function useIncidentWarroom(deps: {
 	t: (key: string, params?: Record<string, any>) => string;
 	activeIncident: Ref<IncidentItem | null>;
 	incidentWarRoom: Ref<IncidentWarRoomItem | null>;
+	incidentCardReceipts: Ref<IncidentCardReceiptItem[]>;
 	imChannels: Ref<NotificationChannelItem[]>;
 	loadDetail: (incidentId: number) => Promise<void>;
 	fetchIncidents: (silent?: boolean, append?: boolean) => Promise<void>;
 }) {
-	const { t, activeIncident, incidentWarRoom, imChannels, loadDetail, fetchIncidents } = deps;
+	const {
+		t,
+		activeIncident,
+		incidentWarRoom,
+		incidentCardReceipts,
+		imChannels,
+		loadDetail,
+		fetchIncidents,
+	} = deps;
 
 	const warroomCreating = ref(false);
 	const warroomNotifying = ref(false);
+	const cardSyncing = ref(false);
 	const warroomChannelId = ref<number | null>(null);
 	const warroomCmdInput = ref('');
 	const warroomCmdSending = ref(false);
@@ -60,6 +75,9 @@ export function useIncidentWarroom(deps: {
 				buildWarRoomRecoveryPayload(incidentWarRoom.value, mode)
 			);
 			incidentWarRoom.value = res.warroom;
+			if (Array.isArray(res.card_receipts)) {
+				incidentCardReceipts.value = res.card_receipts;
+			}
 			const meta = res.warroom?.meta || {};
 			if (meta.im_push_ok === true) {
 				ElMessage.success(
@@ -91,6 +109,9 @@ export function useIncidentWarroom(deps: {
 				channel_id: warroomChannelId.value,
 			});
 			incidentWarRoom.value = res.warroom;
+			if (Array.isArray(res.card_receipts)) {
+				incidentCardReceipts.value = res.card_receipts;
+			}
 			const meta = res.warroom?.meta || {};
 			if (res.warroom?.channel) {
 				if (meta.im_push_ok === true) {
@@ -171,9 +192,37 @@ export function useIncidentWarroom(deps: {
 		}
 	}
 
+	async function handleSyncWarRoomCards() {
+		const targetIncId = activeIncident.value?.id;
+		if (!targetIncId || cardSyncing.value) return;
+		cardSyncing.value = true;
+		try {
+			const res = await incidentApi.syncWarRoomCards(targetIncId);
+			if (activeIncident.value?.id !== targetIncId) return;
+			incidentCardReceipts.value = res.card_receipts || [];
+			const s = res.summary || { synced: 0, skipped: 0, expired: 0, failed: 0 };
+			const total = (s.synced || 0) + (s.skipped || 0) + (s.expired || 0) + (s.failed || 0);
+			if (total === 0) {
+				ElMessage.info(t('message.bubu.incidents.messages.warroomCardsSyncEmpty'));
+			} else {
+				ElMessage.success(
+					t('message.bubu.incidents.messages.warroomCardsSynced', {
+						synced: s.synced || 0,
+						skipped: s.skipped || 0,
+						expired: s.expired || 0,
+						failed: s.failed || 0,
+					})
+				);
+			}
+		} finally {
+			cardSyncing.value = false;
+		}
+	}
+
 	return {
 		warroomCreating,
 		warroomNotifying,
+		cardSyncing,
 		warroomChannelId,
 		warroomCmdInput,
 		warroomCmdSending,
@@ -186,5 +235,6 @@ export function useIncidentWarroom(deps: {
 		handleNotifyWarRoom,
 		handleArchiveWarRoom,
 		handleSendWarRoomCmd,
+		handleSyncWarRoomCards,
 	};
 }

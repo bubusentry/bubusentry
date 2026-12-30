@@ -10,6 +10,7 @@ import {
 	type WorkspaceRoleCode,
 } from '/@/api/bubusentry/workspace';
 import { useWorkspaceStore } from '/@/stores/workspace';
+import WorkspaceImCollabPolicyCard from './WorkspaceImCollabPolicyCard.vue';
 
 const props = defineProps<{
 	selectedId: number | null;
@@ -25,6 +26,7 @@ const policyLoading = ref(false);
 const policySaving = ref(false);
 const policyCanConfigure = ref(false);
 const policyLoadedWorkspaceId = ref<number | null>(null);
+const imCollabRef = ref<InstanceType<typeof WorkspaceImCollabPolicyCard> | null>(null);
 let policyFetchSeq = 0;
 const policyForm = reactive<WorkspaceAlertPolicy>({
 	require_comment_actions: ['process', 'close'],
@@ -58,6 +60,7 @@ async function fetchAlertPolicy(wsId: number, expectedScopeGen?: number) {
 	policyLoading.value = true;
 	policyCanConfigure.value = false;
 	policyLoadedWorkspaceId.value = null;
+	const imCollabPromise = imCollabRef.value?.fetchPolicy?.(wsId, scopeGen) ?? Promise.resolve();
 	try {
 		const res = await workspaceApi.getAlertPolicy(wsId);
 		if (seq !== policyFetchSeq || scopeGen !== props.getScopeGen() || props.selectedId !== wsId) {
@@ -85,6 +88,7 @@ async function fetchAlertPolicy(wsId: number, expectedScopeGen?: number) {
 		policyCanConfigure.value = Boolean(res.capabilities?.can_configure);
 	} finally {
 		if (seq === policyFetchSeq) policyLoading.value = false;
+		await imCollabPromise.catch(() => {});
 	}
 }
 
@@ -95,6 +99,7 @@ function resetWorkspaceState() {
 	policyCanConfigure.value = false;
 	policyLoadedWorkspaceId.value = null;
 	resetAlertPolicyDefaults();
+	imCollabRef.value?.resetWorkspaceState?.();
 }
 
 function clearWritableState() {
@@ -336,6 +341,12 @@ defineExpose({ fetchAlertPolicy, clearWritableState, resetWorkspaceState });
 				</el-button>
 			</div>
 		</div>
+
+		<WorkspaceImCollabPolicyCard
+			ref="imCollabRef"
+			:selected-id="selectedId"
+			:get-scope-gen="getScopeGen"
+		/>
 	</div>
 </template>
 

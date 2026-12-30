@@ -4,6 +4,7 @@ import { useRoute, useRouter } from 'vue-router';
 import { useI18n } from 'vue-i18n';
 import {
 	incidentApi,
+	type IncidentCardReceiptItem,
 	type IncidentItem,
 	type IncidentMySummary,
 	type IncidentStatus,
@@ -107,6 +108,7 @@ const linkedAlerts = ref<AlertItem[]>([]);
 const correlatedChanges = ref<CorrelatedChangeItem[]>([]);
 const incidentTopology = ref<IncidentTopologySummary | null>(null);
 const incidentWarRoom = ref<IncidentWarRoomItem | null>(null);
+const incidentCardReceipts = ref<IncidentCardReceiptItem[]>([]);
 const imChannels = ref<NotificationChannelItem[]>([]);
 const changeWindowBefore = ref<number>(30);
 const changeWindowAfter = ref<number>(15);
@@ -344,6 +346,7 @@ async function loadDetail(incidentId: number) {
 		similarIncidents.value = sRes?.results || [];
 		incidentTopology.value = topoRes;
 		incidentWarRoom.value = wrRes?.warroom || null;
+		incidentCardReceipts.value = wrRes?.card_receipts || [];
 		warroomLastReply.value = '';
 		if (imChannels.value.length === 0) {
 			notificationApi
@@ -361,6 +364,7 @@ async function loadDetail(incidentId: number) {
 const {
 	warroomCreating,
 	warroomNotifying,
+	cardSyncing,
 	warroomChannelId,
 	warroomCmdInput,
 	warroomCmdSending,
@@ -373,10 +377,12 @@ const {
 	handleNotifyWarRoom,
 	handleArchiveWarRoom,
 	handleSendWarRoomCmd,
+	handleSyncWarRoomCards,
 } = useIncidentWarroom({
 	t,
 	activeIncident,
 	incidentWarRoom,
+	incidentCardReceipts,
 	imChannels,
 	loadDetail,
 	fetchIncidents,
@@ -573,6 +579,8 @@ watch(
 	(wsId) => {
 		detailDrawerVisible.value = false;
 		activeIncident.value = null;
+		incidentWarRoom.value = null;
+		incidentCardReceipts.value = [];
 		selectedIds.value = [];
 		if (wsId) {
 			connectStream(wsId);
@@ -736,6 +744,8 @@ onMounted(async () => {
 				:warroom-channel-option-label="warroomChannelOptionLabel"
 				:warroom-creating="warroomCreating"
 				:warroom-notifying="warroomNotifying"
+				:card-syncing="cardSyncing"
+				:incident-card-receipts="incidentCardReceipts"
 				:warroom-cmd-sending="warroomCmdSending"
 				:warroom-last-reply="warroomLastReply"
 				:is-war-room-unbound="isWarRoomUnbound"
@@ -763,6 +773,7 @@ onMounted(async () => {
 				@warroom-create="handleCreateWarRoom"
 				@warroom-recover="handleRecoverWarRoom"
 				@warroom-notify="handleNotifyWarRoom"
+				@warroom-sync-cards="handleSyncWarRoomCards"
 				@warroom-send-cmd="handleSendWarRoomCmd"
 				@warroom-archive="handleArchiveWarRoom"
 			/>

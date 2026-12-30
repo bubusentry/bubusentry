@@ -6738,6 +6738,48 @@ await testSprint188CodexReviewRegressions();
 await testHomeResponderWorkbenchAndRouting();
 await testPluginMetadataBilingualI18nAndFallback();
 await testMultiResolutionResponsiveBaselineAndCollapsibleCatalog();
+
+async function testSprint1907PolicyUiAndCardReceipts() {
+	const imPolicyPath = path.join(repoRoot, 'web/src/views/bubusentry/workspaces/WorkspaceImCollabPolicyCard.vue');
+	const wsPolicyPath = path.join(repoRoot, 'web/src/views/bubusentry/workspaces/WorkspacePolicyTab.vue');
+	const receiptsPath = path.join(repoRoot, 'web/src/views/bubusentry/incidents/IncidentCardReceiptsPanel.vue');
+	const warroomTabPath = path.join(repoRoot, 'web/src/views/bubusentry/incidents/IncidentWarroomTab.vue');
+
+	const imPolicySrc = fs.readFileSync(imPolicyPath, 'utf8');
+	const wsPolicySrc = fs.readFileSync(wsPolicyPath, 'utf8');
+	const receiptsSrc = fs.readFileSync(receiptsPath, 'utf8');
+	const warroomTabSrc = fs.readFileSync(warroomTabPath, 'utf8');
+
+	// Modular line budgets (<= 800 lines) & Composition API <script setup lang="ts">
+	assert.ok(imPolicySrc.split('\n').length <= 800, 'WorkspaceImCollabPolicyCard.vue must stay <= 800 lines');
+	assert.ok(receiptsSrc.split('\n').length <= 800, 'IncidentCardReceiptsPanel.vue must stay <= 800 lines');
+	assert.ok(imPolicySrc.includes('<script setup lang="ts">'), 'WorkspaceImCollabPolicyCard.vue must use script setup ts');
+	assert.ok(receiptsSrc.includes('<script setup lang="ts">'), 'IncidentCardReceiptsPanel.vue must use script setup ts');
+
+	// Wiring checks
+	assert.ok(wsPolicySrc.includes('WorkspaceImCollabPolicyCard'), 'WorkspacePolicyTab must mount WorkspaceImCollabPolicyCard');
+	assert.ok(wsPolicySrc.includes('imCollabRef.value?.fetchPolicy?.'), 'WorkspacePolicyTab must load IM collab policy with scopeGen');
+	assert.ok(wsPolicySrc.includes('imCollabRef.value?.resetWorkspaceState'), 'WorkspacePolicyTab must reset IM collab policy on workspace switch');
+	assert.ok(warroomTabSrc.includes('IncidentCardReceiptsPanel'), 'IncidentWarroomTab must mount IncidentCardReceiptsPanel');
+	assert.ok(warroomTabSrc.includes('scheduled_archive_at'), 'IncidentWarroomTab must display scheduled_archive_at notice');
+
+	// Pitfall 1 & Pitfall 4 invariants: scopeGen race guard, load-ready dual gate, baseline diff zero-PATCH guard
+	assert.ok(imPolicySrc.includes('props.getScopeGen()'), 'WorkspaceImCollabPolicyCard must guard fetches with getScopeGen');
+	assert.ok(imPolicySrc.includes('isLoadedForSelected'), 'WorkspaceImCollabPolicyCard must enforce load-ready dual gate');
+	assert.ok(imPolicySrc.includes('baseline.value'), 'WorkspaceImCollabPolicyCard must diff against baseline snapshot');
+	assert.ok(imPolicySrc.includes('imCollabNoChanges'), 'WorkspaceImCollabPolicyCard must skip PATCH on zero changes');
+
+	// Rule 12: Zero hardcoded Chinese & zero isEn ternaries in both new SFCs
+	for (const [label, src] of [
+		['WorkspaceImCollabPolicyCard.vue', imPolicySrc],
+		['IncidentCardReceiptsPanel.vue', receiptsSrc],
+	]) {
+		assert.ok(!/[\u4e00-\u9fff]/.test(src), `${label} must not contain hardcoded Chinese`);
+		assert.ok(!/\bisEn\s*\?/.test(src), `${label} must not contain isEn ternary branches`);
+	}
+}
+
+await testSprint1907PolicyUiAndCardReceipts();
 console.log('ALL FRONTEND R4 BEHAVIOR TESTS PASSED');
 console.log('ALL FRONTEND R5 BEHAVIOR TESTS PASSED');
 console.log('ALL FRONTEND R6 BEHAVIOR TESTS PASSED');
@@ -6759,3 +6801,4 @@ console.log('ALL FRONTEND SPRINT 18.8 CODEX REVIEW REGRESSION TESTS PASSED');
 console.log('ALL FRONTEND HOME WORKBENCH & ROUTING TESTS PASSED');
 console.log('ALL FRONTEND PLUGIN METADATA BILINGUAL I18N & FALLBACK TESTS PASSED');
 console.log('ALL FRONTEND MULTI-RESOLUTION RESPONSIVE & CATALOG COLLAPSE TESTS PASSED');
+console.log('ALL FRONTEND SPRINT 19-07 POLICY UI & CARD RECEIPTS TESTS PASSED');

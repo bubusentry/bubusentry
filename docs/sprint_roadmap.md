@@ -441,7 +441,7 @@
 
 > 以下迭代独立于 V1.1 封版验收范围（Sprint 1–18），聚焦值班人员在移动端/IM 群内「3 秒看懂现场 + 1 次点击处置」的响应效率，严格遵循 `AGENTS.md` 边界与规范 3/5/7/11（复用领域服务、零厂商硬编码、模型输出不构成授权）。
 
-### Sprint 19 · 全平台富交互 IM 故障卡片与作战室双向联动（7 批分步推进）🚧 进行中
+### Sprint 19 · 全平台富交互 IM 故障卡片与作战室双向联动（7 批分步推进）✅ 已完成
 
 - **S19-01 · 前置拆解 + 富卡片领域契约与回执索引底座（零厂商代码）✅ 已完成**
   - 先拆后堆（守 Gate 11）：拆出 `apps/incidents/warroom_chatops.py`（`warroom.py` 989 → 699 行）与 `apps/incidents/merge_commands.py`（`commands.py` 998 → 692 行），保留全部原有导出并纳入 Gate 9/10 永久守卫。
@@ -465,7 +465,9 @@
 - **S19-06 · 新增原生 Slack 双向交互与作战室插件（`slack_app` + `slack_blocks` + `slack_api`，Socket Mode/HTTP 双模 + 双语元数据）✅ 已完成**
   - 首日模块化（守 Gate 10 / 铁律 11 零侵入）：新增 `slack_blocks.py`、`slack_api.py`、`slack_app.py`（全部 ≤ 600 行，纳入 Gate 10 永久守卫），零新增第三方 SDK 依赖、零数据库迁移、零修改业务分发与作战室引擎。
   - 全能力打通：消费 `IncidentCardSpec` 渲染 Block Kit（动作按钮 + `static_select` 暂缓/改级/转派下拉，严格限定当前空间 `MEMBER+`）并保重试内容保真；实装 `chat.update` 原地刷卡（消息/频道删档 `expired` 止损）、`conversations.create/invite/rename/archive` 作战频道全生命周期（支持公开/私有配置与频道名合规清洗）、Socket Mode (`apps.connections.open`) 与 HTTP 回调（`X-Slack-Signature` + ±5min 防重放 + `url_verification`）双模共存，以及 `reaction_added`（默认 `pushpin`，置空可停用）与显式指令收录；补齐中英文插件元数据并自动纳入全插件契约测试。
-- **S19-07 · 前端配置化收口、作战室同步状态可见性与全矩阵验收 📋 待开工**
+- **S19-07 · 前端配置化收口、作战室同步状态可见性与全矩阵验收 ✅ 已完成**
+  - 后端策略与回执可见性（零数据库迁移）：在 `apps/workspace/commands.py` 与 `WorkspaceViewSet` 新增 `GET/PATCH /api/v1/workspaces/{id}/im-collab-policy/`（复用 `resolve_card_policy` / `resolve_warroom_policy` 统一严格校验，`VIEWER+` 只读、`ADMIN+` 原子写）；在 `card_sync.py` 沉淀白名单投影 `serialize_incident_card_receipts`（严禁泄露 `meta` / 企微 `response_code`），扩展 `GET /api/v1/incidents/{id}/warroom/` 返回 `scheduled_archive_at` 与 `card_receipts`，并新增 `POST /api/v1/incidents/{id}/warroom/sync-cards/`（`MEMBER+` 手动刷卡入口）。
+  - 前端模块化落地与全双语守卫：新增独立子组件 `WorkspaceImCollabPolicyCard.vue`（挂于「协作空间 → 策略」Tab，支持增量 PATCH、零改动跳过、加载双拦截与空间切换代次锁）及 `IncidentCardReceiptsPanel.vue`（挂于故障抽屉作战室 Tab，展示各渠道卡片同步状态/跳过与失败原因及一键刷新按钮），补齐中英文词条与 Gate 10 / 行为守卫，全量后端回归、TS 零诊断与 Vite 构建全通。
 
 ---
 
@@ -538,3 +540,11 @@
     - 治理与规则：`routing`（规则弹窗/历史回放抽屉）、`workflows`（DAG 画布/节点面板/属性检查器/试跑/执行详情）、`enrichments`（标签管理重命名弹窗/绑定告警抽屉只读隔离）、`oncall`（排班日历/轮换层/替班弹窗/升级策略）；
     - 平台与集成：`integrations`（接入目录/密钥横幅/表单/密钥轮换）、`notifications`（渠道/模板/日志/偏好）、`openplatform`（连接器/投递/API Key）、`identity`（身份源弹窗/同步日志与预览/登录策略）、`workspaces`（团队/成员/批量授权/告警策略）；
     - 复盘/拓扑/状态页/AI：`postmortems`（复盘编辑器/行动项/导出）、`topology`（侧栏/SVG 画布/节点边弹窗）、`statuspage`（组件/通报/订阅/投递核对抽屉）、`AiDiagnosisPanel` & `aiops/runs`（焦点/完整/原文三态切换、评测趋势表、公共 `AiToolTraceList` 二级抽屉）。
+- **QA-S19（Sprint 19 全平台富交互 IM 卡片、作战室联动与策略配置实机验收）**
+  - **四平台真实 IM 联调**（飞书 `feishu_ws`、企业微信 `wecom_app` + `wecom_aibot`、钉钉 `dingtalk_stream`、Slack `slack_app` Socket Mode & HTTP 双模）：
+    - 卡片交互：验证按钮（认领/解决/拉起作战室/只读 AI 研判）与下拉选择器（暂缓/改级/转派，候选人严格限定当前空间 `MEMBER+`）在 IM 端点击后的权限校验（`VIEWER` 拦截、`MEMBER+` 执行）、审计时间线落库及跨入口（Web / OpenAPI / MCP / IM）原地刷新卡片一致性；
+    - 止损与超窗语义：验证飞书撤回/超窗、企微应用 72h 单次 `response_code` 消耗与 `appchat` 跳过、钉钉 ActionCard 跳过与 404 超窗、Slack 删消息/归档频道均正确收敛为 `skipped` 或 `expired` 止损，绝不死循环重试；
+    - 作战室动态联动与显式收录：验证转派/升级只增不踢补拉、结案防重复前缀改名、延迟自动归档及重开取消归档，以及表情回应（飞书 `PIN` / Slack `pushpin`）与显式引用/`@Bot` 收录至时间线或已有复盘改进项（普通群聊零误抓）。
+  - **前端 E2E（中英文双语 + 深浅主题 + 1440px 主流屏）**：
+    - 「协作空间 → 策略」Tab 下配置 `im_card_policy` 与 `warroom_policy`：验证只读角色按钮禁用、管理员增量保存实时影响新发卡片与作战室联动、切空间零串写；
+    - 故障详情抽屉「作战室」Tab：验证 `scheduled_archive_at` 计划归档横幅、`card_receipts` 回执状态表（网络响应零 `response_code` 泄露）与「立即刷新卡片」按钮。

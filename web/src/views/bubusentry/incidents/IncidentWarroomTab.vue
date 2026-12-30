@@ -1,19 +1,23 @@
 <script setup lang="ts">
 import { useI18n } from 'vue-i18n';
-import type { IncidentWarRoomItem } from '/@/api/bubusentry/incident';
+import type { IncidentCardReceiptItem, IncidentWarRoomItem } from '/@/api/bubusentry/incident';
 import type { NotificationChannelItem } from '/@/api/bubusentry/oncall';
+import IncidentCardReceiptsPanel from './IncidentCardReceiptsPanel.vue';
 
 defineProps<{
 	incidentWarRoom: IncidentWarRoomItem | null;
+	cardReceipts: IncidentCardReceiptItem[];
 	canHandle: boolean;
 	warroomChannelId: number | null;
 	warroomEligibleChannels: NotificationChannelItem[];
 	warroomChannelOptionLabel: (c: NotificationChannelItem) => string;
 	warroomCreating: boolean;
 	warroomNotifying: boolean;
+	cardSyncing: boolean;
 	warroomCmdInput: string;
 	warroomCmdSending: boolean;
 	warroomLastReply: string;
+	formatTime: (val?: string | null) => string;
 	isWarRoomUnbound: (wr: IncidentWarRoomItem) => boolean;
 }>();
 
@@ -23,6 +27,7 @@ const emit = defineEmits<{
 	(e: 'create'): void;
 	(e: 'recover', mode: 'retry_create_group' | 'fallback_to_bound_chat'): void;
 	(e: 'notify'): void;
+	(e: 'sync-cards'): void;
 	(e: 'send-cmd', cmd?: string): void;
 	(e: 'archive'): void;
 }>();
@@ -31,6 +36,7 @@ const { t } = useI18n();
 </script>
 
 <template>
+	<div>
 	<div v-if="!incidentWarRoom" style="padding: 12px 0">
 		<el-alert
 			type="info"
@@ -64,6 +70,18 @@ const { t } = useI18n();
 		</div>
 	</div>
 	<div v-else style="display: flex; flex-direction: column; gap: 12px">
+		<el-alert
+			v-if="incidentWarRoom.status === 'active' && incidentWarRoom.scheduled_archive_at"
+			type="info"
+			:closable="false"
+			show-icon
+			:title="
+				t('message.bubu.incidents.warroom.scheduledArchiveTitle', {
+					time: formatTime(incidentWarRoom.scheduled_archive_at),
+				})
+			"
+			:description="t('message.bubu.incidents.warroom.scheduledArchiveDesc')"
+		/>
 		<el-alert
 			v-if="incidentWarRoom.gateway_required && !incidentWarRoom.gateway_online"
 			type="warning"
@@ -200,6 +218,15 @@ const { t } = useI18n();
 				{{ t('message.bubu.incidents.warroom.reactivateBtn') }}
 			</el-button>
 		</div>
+	</div>
+
+	<IncidentCardReceiptsPanel
+		:receipts="cardReceipts"
+		:can-handle="canHandle"
+		:syncing="cardSyncing"
+		:format-time="formatTime"
+		@sync-cards="emit('sync-cards')"
+	/>
 	</div>
 </template>
 

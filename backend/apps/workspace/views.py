@@ -12,8 +12,10 @@ from .commands import (
     add_org_subject_members,
     batch_import_workspace_members,
     can_manage_workspace_owner_role,
+    get_workspace_im_collab_policy,
     remove_org_subject_member,
     update_workspace_alert_policy,
+    update_workspace_im_collab_policy,
     update_workspace_rbac_grants,
 )
 from .grants import (
@@ -66,6 +68,7 @@ class WorkspaceViewSet(viewsets.ModelViewSet):
             "org_directory",
             "org_directory_members",
             "alert_policy",
+            "im_collab_policy",
             "rbac_grants",
         ):
             return [permissions.IsAuthenticated()]
@@ -324,6 +327,47 @@ class WorkspaceViewSet(viewsets.ModelViewSet):
                 "workspace_id": locked_ws.id,
                 "policy": normalized,
                 "capabilities": resolve_user_alert_capabilities(request.user, locked_ws),
+            }
+        )
+
+    @action(detail=True, methods=["get", "patch"], url_path="im-collab-policy")
+    def im_collab_policy(self, request, pk=None):
+        """Get or update configurable IM interactive card & War Room linkage policies (S19-07)."""
+        from apps.incidents.warroom_linkage import DEFAULT_WARROOM_POLICY
+        from apps.notifications.card_spec import ALLOWED_CARD_ACTIONS, DEFAULT_CARD_POLICY
+
+        workspace = get_object_or_404(Workspace, pk=pk)
+        can_configure = has_workspace_role(request.user, workspace.id, WorkspaceRole.ADMIN)
+        defaults_payload = {
+            "im_card_policy": dict(DEFAULT_CARD_POLICY),
+            "warroom_policy": dict(DEFAULT_WARROOM_POLICY),
+        }
+        if request.method.lower() == "get":
+            if not has_workspace_role(request.user, workspace.id, WorkspaceRole.VIEWER):
+                return Response({"detail": "无权查看该空间策略。"}, status=status.HTTP_403_FORBIDDEN)
+            data = get_workspace_im_collab_policy(workspace)
+            return Response(
+                {
+                    "workspace_id": workspace.id,
+                    **data,
+                    "defaults": defaults_payload,
+                    "allowed_card_actions": list(ALLOWED_CARD_ACTIONS),
+                    "capabilities": {"can_configure": can_configure},
+                }
+            )
+
+        try:
+            locked_ws, updated = update_workspace_im_collab_policy(workspace, request.data, actor=request.user)
+        except WorkspaceCommandError as exc:
+            return Response(exc.payload, status=exc.status_code)
+
+        return Response(
+            {
+                "workspace_id": locked_ws.id,
+                **updated,
+                "defaults": defaults_payload,
+                "allowed_card_actions": list(ALLOWED_CARD_ACTIONS),
+                "capabilities": {"can_configure": True},
             }
         )
 
