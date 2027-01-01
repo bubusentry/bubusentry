@@ -24,7 +24,12 @@ def _stringify(val: Any) -> str:
     return str(val).strip()
 
 
-def _lookup_http_enrichment(source: EnrichmentSource, lookup_value: str) -> tuple[dict[str, str], dict[str, Any]]:
+def _lookup_http_enrichment(
+    source: EnrichmentSource,
+    lookup_value: str,
+    *,
+    read_only: bool = False,
+) -> tuple[dict[str, str], dict[str, Any]]:
     from apps.common.secrets import decrypt_config_dict
 
     cfg = decrypt_config_dict(source.config or {})
@@ -50,6 +55,15 @@ def _lookup_http_enrichment(source: EnrichmentSource, lookup_value: str) -> tupl
         }
 
     method = str(cfg.get("method", "GET")).upper()
+    if read_only and method not in ("GET", "HEAD"):
+        return {}, {
+            "source_id": source.id,
+            "name": source.name,
+            "status": "skipped_non_readonly_method",
+            "reason": f"只读仿真禁止执行非只读 HTTP 方法 ({method})",
+            "added": {},
+        }
+
     headers = cfg.get("headers") if isinstance(cfg.get("headers"), dict) else {}
     if isinstance(cfg.get("extra_headers"), dict):
         headers = {**headers, **cfg["extra_headers"]}
@@ -75,25 +89,32 @@ def _lookup_http_enrichment(source: EnrichmentSource, lookup_value: str) -> tupl
         if resp.status_code >= 500:
             raise requests.HTTPError(f"HTTP {resp.status_code}")
         if resp.status_code == 404:
-            cache.set(cache_key, _EMPTY_SENTINEL, timeout=empty_cache_ttl)
+            if not read_only:
+                cache.set(cache_key, _EMPTY_SENTINEL, timeout=empty_cache_ttl)
             return {}, {"source_id": source.id, "name": source.name, "status": "not_found", "added": {}}
         resp.raise_for_status()
-        body = resp.json()
+        body = resp.json() if resp.content else {}
     except Exception as exc:
-        logger.warning("HTTP enrichment source %s (%s) degraded: %s", source.id, source.name, exc)
-        fails = (cache.get(cb_fail_key) or 0) + 1
-        cache.set(cb_fail_key, fails, timeout=60)
-        if fails >= _CB_FAILURE_THRESHOLD:
-            cache.set(cb_open_key, 1, timeout=_CB_OPEN_SECONDS)
+        from apps.common.secrets import sanitize_secret_text
+
+        extra_secrets = [str(v) for v in headers.values() if v]
+        safe_exc = sanitize_secret_text(exc, max_len=200, extra_secrets=extra_secrets)
+        logger.warning("HTTP enrichment source %s (%s) degraded: %s", source.id, source.name, safe_exc)
+        if not read_only:
+            fails = (cache.get(cb_fail_key) or 0) + 1
+            cache.set(cb_fail_key, fails, timeout=60)
+            if fails >= _CB_FAILURE_THRESHOLD:
+                cache.set(cb_open_key, 1, timeout=_CB_OPEN_SECONDS)
         return {}, {
             "source_id": source.id,
             "name": source.name,
             "status": "degraded",
-            "reason": str(exc)[:200],
+            "reason": safe_exc,
         }
 
-    # Reset failure counter on healthy response
-    cache.delete(cb_fail_key)
+    # Reset failure counter on healthy response (production only; read-only simulation never mutates shared breaker)
+    if not read_only:
+        cache.delete(cb_fail_key)
 
     added: dict[str, str] = {}
     if response_mappings:
@@ -110,15 +131,22 @@ def _lookup_http_enrichment(source: EnrichmentSource, lookup_value: str) -> tupl
             if isinstance(v, (str, int, float, bool)) and str(k).strip():
                 added[str(k).strip()[:64]] = _stringify(v)[:255]
 
-    if added:
-        cache.set(cache_key, added, timeout=cache_ttl)
-    else:
-        cache.set(cache_key, _EMPTY_SENTINEL, timeout=empty_cache_ttl)
+    if not read_only:
+        if added:
+            cache.set(cache_key, added, timeout=cache_ttl)
+        else:
+            cache.set(cache_key, _EMPTY_SENTINEL, timeout=empty_cache_ttl)
 
     return added, {"source_id": source.id, "name": source.name, "status": "http_hit", "added": added}
 
 
-def run_enrichment(workspace_id: int, normalized_event: dict[str, Any]) -> dict[str, Any]:
+def run_enrichment(
+    workspace_id: int,
+    normalized_event: dict[str, Any],
+    *,
+    allow_http: bool = True,
+    read_only: bool = False,
+) -> dict[str, Any]:
     """Run all active EnrichmentSources for the workspace and merge extra labels into normalized_event."""
     labels = dict(normalized_event.get("labels") or {})
     sources = list(
@@ -175,7 +203,20 @@ def run_enrichment(workspace_id: int, normalized_event: dict[str, Any]) -> dict[
                     }
                 )
         elif source.source_type == EnrichmentSourceType.HTTP_API:
-            added, info = _lookup_http_enrichment(source, lookup_value)
+            if not allow_http:
+                traces.append(
+                    {
+                        "source_id": source.id,
+                        "name": source.name,
+                        "source_type": source.source_type,
+                        "lookup_key": lookup_value,
+                        "status": "skipped_http_disabled",
+                        "reason": "仿真默认跳过外部 HTTP 富化源（可勾选试探）",
+                        "added": {},
+                    }
+                )
+                continue
+            added, info = _lookup_http_enrichment(source, lookup_value, read_only=read_only)
             if added:
                 labels.update(added)
                 total_added.update(added)

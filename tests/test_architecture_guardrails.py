@@ -326,6 +326,8 @@ class TestArchitectureGuardrails:
             "apps/enrichments/views.py",
             "apps/enrichments/services.py",
             "apps/workflows/engine.py",
+            "apps/pipeline/simulator.py",
+            "apps/pipeline/simulator_views.py",
             "apps/workflows/actions.py",
         ):
             tree = ast.parse((BACKEND_ROOT / rel).read_text(encoding="utf-8"), filename=rel)
@@ -347,6 +349,8 @@ class TestArchitectureGuardrails:
             "apps/incidents/warroom_chatops.py",
             "apps/incidents/warroom_linkage.py",
             "apps/workflows/engine.py",
+            "apps/pipeline/simulator.py",
+            "apps/pipeline/simulator_views.py",
             "apps/workflows/actions.py",
         ):
             tree = ast.parse((BACKEND_ROOT / rel).read_text(encoding="utf-8"), filename=rel)
@@ -436,6 +440,8 @@ class TestArchitectureGuardrails:
             "apps/pipeline/dispatch_service.py",
             "apps/pipeline/escalation_service.py",
             "apps/pipeline/maintenance_service.py",
+            "apps/pipeline/simulator.py",
+            "apps/pipeline/simulator_views.py",
             "apps/workflows/graph.py",
             "apps/workflows/actions.py",
             "apps/aiops/context_builder.py",
@@ -466,6 +472,8 @@ class TestArchitectureGuardrails:
 
         for rel in (
             "apps/workflows/engine.py",
+            "apps/pipeline/simulator.py",
+            "apps/pipeline/simulator_views.py",
             "apps/workflows/graph.py",
             "apps/workflows/actions.py",
             "apps/aiops/engine.py",

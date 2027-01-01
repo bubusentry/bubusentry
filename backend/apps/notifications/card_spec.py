@@ -396,20 +396,27 @@ def compute_card_content_hash(spec: IncidentCardSpec) -> str:
     return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
 
 
-def build_incident_card_display_snapshot(incident, *, now=None) -> dict[str, Any]:
+def build_incident_card_display_snapshot(
+    incident,
+    *,
+    channel_config: dict[str, Any] | None = None,
+    now=None,
+) -> dict[str, Any]:
     """
-    Freeze all dynamic auxiliary card display facts at initial notification dispatch time (QA19-06).
+    Freeze all dynamic auxiliary card display facts at initial notification dispatch time (QA19-06 / S20-01).
     Explicitly records `None` when warroom / AI summary / recent change did not exist at send time,
-    so retries faithfully replay original business facts while active card refreshes still query live DB.
+    and tracks `change_window_minutes` so per-channel policy overrides match initial, retry, and live refresh.
     """
     now = now or timezone.now()
     ws_settings = getattr(getattr(incident, "workspace", None), "settings", None)
-    ws_policy = resolve_card_policy(ws_settings)
-    recent_change = _find_recent_change(incident, window_minutes=ws_policy["change_window_minutes"], now=now)
+    eff_policy = resolve_card_policy(ws_settings, channel_config)
+    win = eff_policy["change_window_minutes"]
+    recent_change = _find_recent_change(incident, window_minutes=win, now=now)
     ai_summary = _find_latest_ai_summary(incident)
     warroom = _find_active_warroom(incident)
     return {
         "frozen": True,
+        "change_window_minutes": win,
         "recent_change": asdict(recent_change) if recent_change is not None else None,
         "ai_summary": asdict(ai_summary) if ai_summary is not None else None,
         "warroom": asdict(warroom) if warroom is not None else None,
@@ -417,6 +424,34 @@ def build_incident_card_display_snapshot(incident, *, now=None) -> dict[str, Any
         "mtta_seconds": getattr(incident, "mtta_seconds", None),
         "mttr_seconds": getattr(incident, "mttr_seconds", None),
     }
+
+
+def resolve_channel_frozen_context(
+    context: dict[str, Any],
+    *,
+    incident=None,
+    channel_config: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    """
+    Align frozen `card_display_snapshot.recent_change` with a channel's effective `change_window_minutes`
+    on initial dispatch without mutating the caller's shared context dict (QA19-06 / S20-01).
+    """
+    if incident is None or not isinstance(context, dict):
+        return context
+    raw_snap = context.get("card_display_snapshot")
+    if not isinstance(raw_snap, dict) or raw_snap.get("frozen") is not True:
+        return context
+    ws_settings = getattr(getattr(incident, "workspace", None), "settings", None)
+    eff_win = resolve_card_policy(ws_settings, channel_config)["change_window_minutes"]
+    if raw_snap.get("change_window_minutes") == eff_win:
+        return context
+    recent_change = _find_recent_change(incident, window_minutes=eff_win, now=timezone.now())
+    new_snap = dict(raw_snap)
+    new_snap["change_window_minutes"] = eff_win
+    new_snap["recent_change"] = asdict(recent_change) if recent_change is not None else None
+    new_ctx = dict(context)
+    new_ctx["card_display_snapshot"] = new_snap
+    return new_ctx
 
 
 def _hydrate_frozen_dataclass(cls, raw: Any):

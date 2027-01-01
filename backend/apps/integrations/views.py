@@ -126,6 +126,7 @@ class IntegrationViewSet(WorkspaceScopedMixin, viewsets.ModelViewSet):
             payload=serializer.validated_data["payload"],
             headers=serializer.validated_data.get("headers") or {},
             mapping_config_override=serializer.validated_data.get("mapping_config_override"),
+            read_only_enrichment=True,
         )
         return Response(
             {

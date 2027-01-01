@@ -12,6 +12,7 @@ import {
 } from '/@/api/bubusentry/alert';
 import { integrationApi } from '/@/api/bubusentry/integration';
 import FocusDetailDrawer from '/@/components/bubusentry/FocusDetailDrawer.vue';
+import PipelineSimulatorDrawer from '/@/components/bubusentry/PipelineSimulatorDrawer.vue';
 import AlertActionDialogs from './AlertActionDialogs.vue';
 import AlertDetailBody from './AlertDetailBody.vue';
 import AlertFacetsSidebar from './AlertFacetsSidebar.vue';
@@ -32,6 +33,7 @@ const router = useRouter();
 const workspaceStore = useWorkspaceStore();
 const caps = computed(() => workspaceStore.activeCapabilities);
 const severityMeta: Record<string, { color: string; bg: string }> = SEVERITY_META;
+const simulatorDrawerRef = ref<InstanceType<typeof PipelineSimulatorDrawer> | null>(null);
 
 function isCommentRequired(action: AlertHandleActionCode): boolean {
 	return caps.value.required_comment_actions.includes(action);
@@ -859,6 +861,7 @@ onUnmounted(() => {
 				@open-attach="openAttachIncidentDialog()"
 				@open-quick-silence="openQuickSilence"
 				@open-add-label="addLabelVisible = true"
+				@simulate-alert="(al) => simulatorDrawerRef?.openForAlert(al)"
 				@toggle-label="toggleLabelFilter"
 				@remove-label="handleRemoveSingleLabel"
 				@close-to-filtered="closeDrawerToFilteredList"
@@ -905,6 +908,8 @@ onUnmounted(() => {
 			@submit-merge-incident="submitMergeIncident"
 			@submit-attach-incident="submitAttachToIncident"
 		/>
+
+		<PipelineSimulatorDrawer ref="simulatorDrawerRef" />
 	</div>
 </template>
 

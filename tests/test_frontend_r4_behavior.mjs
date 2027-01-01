@@ -6850,7 +6850,64 @@ async function testSprint1907PolicyUiAndCardReceipts() {
 	assert.equal(sharedPolicy.warroom_policy.auto_archive_after_days, 7, 'Admin B PATCH must NOT overwrite Admin A field');
 }
 
+async function testSprint2001PipelineSimulatorDrawer() {
+	const zhSrc = fs.readFileSync(path.join(repoRoot, 'web/src/i18n/pages/bubusentry/simulator/zh-cn.ts'), 'utf8');
+	const enSrc = fs.readFileSync(path.join(repoRoot, 'web/src/i18n/pages/bubusentry/simulator/en.ts'), 'utf8');
+	const loadTsObj = (src) => {
+		const js = esbuild.transformSync(src, { loader: 'ts', format: 'cjs' }).code;
+		const mod = { exports: {} };
+		new Function('module', 'exports', js)(mod, mod.exports);
+		return mod.exports.default;
+	};
+	const zhObj = loadTsObj(zhSrc).bubu.simulator;
+	const enObj = loadTsObj(enSrc).bubu.simulator;
+	const zhKeys = Object.keys(zhObj).sort();
+	const enKeys = Object.keys(enObj).sort();
+	assert.deepEqual(zhKeys, enKeys, 'simulator zh-cn and en i18n keys must match 100%');
+	for (const k of zhKeys) {
+		const zhVars = [...String(zhObj[k]).matchAll(/\{(\w+)\}/g)].map((m) => m[1]).sort();
+		const enVars = [...String(enObj[k]).matchAll(/\{(\w+)\}/g)].map((m) => m[1]).sort();
+		assert.deepEqual(zhVars, enVars, `simulator i18n interpolation vars mismatch on key: ${k}`);
+		assert.equal(/[\u4e00-\u9fff]/.test(String(enObj[k])), false, `simulator en key ${k} must not contain Chinese`);
+	}
+
+	const drawerPath = path.join(repoRoot, 'web/src/components/bubusentry/PipelineSimulatorDrawer.vue');
+	const resultPath = path.join(repoRoot, 'web/src/components/bubusentry/PipelineSimulatorResult.vue');
+	const drawerSrc = fs.readFileSync(drawerPath, 'utf8');
+	const resultSrc = fs.readFileSync(resultPath, 'utf8');
+	for (const [label, src] of [['PipelineSimulatorDrawer.vue', drawerSrc], ['PipelineSimulatorResult.vue', resultSrc]]) {
+		const stripped = src.replace(/<!--[\s\S]*?-->/g, '').replace(/\/\*[\s\S]*?\*\//g, '').replace(/\/\/.*$/gm, '');
+		assert.equal(/[\u4e00-\u9fff]/.test(stripped), false, `${label} must have zero hardcoded Chinese`);
+		assert.equal(/\bisEn\s*\?/.test(stripped), false, `${label} must not use isEn ? ternaries`);
+		assert.equal(src.split('\n').length <= 800, true, `${label} must stay <= 800 lines`);
+	}
+	assert.equal(drawerSrc.includes("flush: 'sync'"), true, 'PipelineSimulatorDrawer must clean state synchronously on close');
+	assert.equal(drawerSrc.includes('workspaceStore.activeWorkspaceId'), true, 'PipelineSimulatorDrawer must watch workspace switch');
+	assert.equal(drawerSrc.includes('allowHttpEnrichment = ref(false)'), true, 'External HTTP enrichment probe must default to false');
+	// S20-R01: API client MUST include /api/v1/ prefix (bubuClient baseURL does not include /api/v1)
+	const pipelineApiSrc = fs.readFileSync(path.join(repoRoot, 'web/src/api/bubusentry/pipeline.ts'), 'utf8');
+	assert.equal(
+		pipelineApiSrc.includes("'/api/v1/pipeline/simulate/'"),
+		true,
+		'pipelineApi.simulate must call /api/v1/pipeline/simulate/'
+	);
+	// S20-R04: Drawer race guards, mode-switch reset, no duplicate ElMessage.error, and empty-events state
+	assert.equal(drawerSrc.includes('myOpen !== openSeq'), true, 'openForAlert/openForIntegration must guard against close/switch races');
+	assert.equal(drawerSrc.includes('watch(mode,'), true, 'Switching input mode must clear stale simResult');
+	assert.equal(drawerSrc.includes('ElMessage.error'), false, 'Drawer must rely on bubuClient interceptor + inline alert instead of duplicate ElMessage.error');
+	assert.equal(drawerSrc.includes('emptyEventsHint'), true, 'Drawer must distinguish 0 unpacked events from unrun state');
+	assert.equal(resultSrc.includes('preview_channel_name'), true, 'Stage 6 card preview must show preview_channel_name');
+
+	const routingSrc = fs.readFileSync(path.join(repoRoot, 'web/src/views/bubusentry/routing/index.vue'), 'utf8');
+	const integSrc = fs.readFileSync(path.join(repoRoot, 'web/src/views/bubusentry/integrations/index.vue'), 'utf8');
+	const alertsSrc = fs.readFileSync(path.join(repoRoot, 'web/src/views/bubusentry/alerts/index.vue'), 'utf8');
+	assert.equal(routingSrc.includes('<PipelineSimulatorDrawer'), true, 'routing page must mount PipelineSimulatorDrawer');
+	assert.equal(integSrc.includes('<PipelineSimulatorDrawer'), true, 'integrations page must mount PipelineSimulatorDrawer');
+	assert.equal(alertsSrc.includes('<PipelineSimulatorDrawer'), true, 'alerts page must mount PipelineSimulatorDrawer');
+}
+
 await testSprint1907PolicyUiAndCardReceipts();
+await testSprint2001PipelineSimulatorDrawer();
 console.log('ALL FRONTEND R4 BEHAVIOR TESTS PASSED');
 console.log('ALL FRONTEND R5 BEHAVIOR TESTS PASSED');
 console.log('ALL FRONTEND R6 BEHAVIOR TESTS PASSED');
@@ -6873,3 +6930,4 @@ console.log('ALL FRONTEND HOME WORKBENCH & ROUTING TESTS PASSED');
 console.log('ALL FRONTEND PLUGIN METADATA BILINGUAL I18N & FALLBACK TESTS PASSED');
 console.log('ALL FRONTEND MULTI-RESOLUTION RESPONSIVE & CATALOG COLLAPSE TESTS PASSED');
 console.log('ALL FRONTEND SPRINT 19-07 POLICY UI & CARD RECEIPTS TESTS PASSED');
+console.log('ALL FRONTEND SPRINT 20-01 PIPELINE SIMULATOR TESTS PASSED');

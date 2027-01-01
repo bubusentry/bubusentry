@@ -363,9 +363,15 @@ def _serialize_incident_ref(inc: Incident | None) -> dict[str, Any] | None:
     }
 
 
-def preview_routing_decision(workspace_id: int, normalized_event: dict[str, Any]) -> dict[str, Any] | None:
+def preview_routing_decision(
+    workspace_id: int,
+    normalized_event: dict[str, Any],
+    *,
+    exclude_alert_id: int | None = None,
+    at_time=None,
+) -> dict[str, Any] | None:
     """Pure read-only routing/grouping/topology/oncall prediction sharing exact live decision logic (S14-04 / S15-02)."""
-    rule = match_routing_rule(workspace_id, normalized_event)
+    rule = match_routing_rule(workspace_id, normalized_event, at_time=at_time)
     if not rule:
         return None
 
@@ -393,8 +399,10 @@ def preview_routing_decision(workspace_id: int, normalized_event: dict[str, Any]
         rule,
         normalized_event,
         group_key=group_key,
+        exclude_alert_id=exclude_alert_id,
         rule_primary=primary,
         rule_team=team,
+        now=at_time,
     )
     decision = grouping["decision"]
     target_inc: Incident | None = grouping["target_incident"]

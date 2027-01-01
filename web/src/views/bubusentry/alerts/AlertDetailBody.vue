@@ -42,6 +42,7 @@ const emit = defineEmits<{
 	(e: 'open-attach'): void;
 	(e: 'open-quick-silence'): void;
 	(e: 'open-add-label'): void;
+	(e: 'simulate-alert', alert: AlertItem): void;
 	(e: 'toggle-label', labelStr: string): void;
 	(e: 'remove-label', key: string): void;
 	(e: 'close-to-filtered'): void;
@@ -208,6 +209,9 @@ defineExpose({ refreshAiPanel });
 				</el-button>
 				<el-button v-if="canManageLabels" size="small" plain @click="emit('open-add-label')">
 					{{ t('message.bubu.alerts.actions.addLabel') }}
+				</el-button>
+				<el-button size="small" plain @click="emit('simulate-alert', selectedAlert)">
+					{{ t('message.bubu.simulator.entryBtn') }}
 				</el-button>
 				<a v-if="selectedAlert.external_url" :href="selectedAlert.external_url" target="_blank" class="ext-link">
 					{{ t('message.bubu.alerts.actions.viewExternalSystem') }}

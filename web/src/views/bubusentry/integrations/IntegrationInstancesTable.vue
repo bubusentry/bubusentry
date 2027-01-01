@@ -41,6 +41,7 @@ const emit = defineEmits<{
 	(e: 'edit', row: IntegrationItem): void;
 	(e: 'toggle-active', row: IntegrationItem): void;
 	(e: 'debug', row: IntegrationItem): void;
+	(e: 'simulate', row: IntegrationItem): void;
 	(e: 'rotate', row: IntegrationItem): void;
 	(e: 'delete', row: IntegrationItem): void;
 }>();
@@ -135,10 +136,11 @@ const { t } = useI18n();
 					<el-switch v-model="row.is_active" :disabled="!canConfigure" @click.stop @change="emit('toggle-active', row)" />
 				</template>
 			</el-table-column>
-			<el-table-column v-if="canConfigure" :label="t('message.bubu.integrations.colActions')" width="235" fixed="right">
+			<el-table-column :label="t('message.bubu.integrations.colActions')" :width="canConfigure ? 310 : 120" fixed="right">
 				<template #default="{ row }">
-					<el-button link type="primary" @click.stop="emit('edit', row)">{{ t('message.bubu.domain.actions.edit') }}</el-button>
+					<el-button v-if="canConfigure" link type="primary" @click.stop="emit('edit', row)">{{ t('message.bubu.domain.actions.edit') }}</el-button>
 					<el-button
+						v-if="canConfigure"
 						link
 						type="primary"
 						:disabled="!adapterMap[row.adapter_type] || !hasAdapterCapability(row, adapterMap, 'dry_run')"
@@ -153,8 +155,16 @@ const { t } = useI18n();
 					>
 						{{ t('message.bubu.integrations.debugBtn') }}
 					</el-button>
-					<el-button link type="warning" @click.stop="emit('rotate', row)">{{ t('message.bubu.integrations.credentialsBtn') }}</el-button>
-					<el-button link type="danger" @click.stop="emit('delete', row)">{{ t('message.bubu.domain.actions.delete') }}</el-button>
+					<el-button
+						link
+						type="primary"
+						:disabled="!adapterMap[row.adapter_type] || !hasAdapterCapability(row, adapterMap, 'dry_run')"
+						@click.stop="emit('simulate', row)"
+					>
+						{{ t('message.bubu.simulator.entryBtn') }}
+					</el-button>
+					<el-button v-if="canConfigure" link type="warning" @click.stop="emit('rotate', row)">{{ t('message.bubu.integrations.credentialsBtn') }}</el-button>
+					<el-button v-if="canConfigure" link type="danger" @click.stop="emit('delete', row)">{{ t('message.bubu.domain.actions.delete') }}</el-button>
 				</template>
 			</el-table-column>
 		</el-table>

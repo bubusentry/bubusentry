@@ -28,6 +28,7 @@ import {
 import { useWorkspaceStore } from '/@/stores/workspace';
 import RoutingRuleDialog from './RoutingRuleDialog.vue';
 import RoutingReplayDrawer from './RoutingReplayDrawer.vue';
+import PipelineSimulatorDrawer from '/@/components/bubusentry/PipelineSimulatorDrawer.vue';
 
 const { t } = useI18n();
 const workspaceStore = useWorkspaceStore();
@@ -52,6 +53,7 @@ const topologyGraphs = ref<TopologyGraphItem[]>([]);
 
 const ruleDialogRef = ref<InstanceType<typeof RoutingRuleDialog> | null>(null);
 const replayDrawerRef = ref<InstanceType<typeof RoutingReplayDrawer> | null>(null);
+const simulatorDrawerRef = ref<InstanceType<typeof PipelineSimulatorDrawer> | null>(null);
 
 const targetTypeLabel = computed<Record<string, string>>(() => ({
 	escalation_policy: t('message.bubu.routing.targetTypeEscalationPolicy'),
@@ -175,6 +177,9 @@ onMounted(async () => {
 					:placeholder="t('message.bubu.routing.searchPlaceholder')"
 					@search="fetchRules(true)"
 				/>
+				<el-button @click="simulatorDrawerRef?.open('normalized_event')">
+					{{ t('message.bubu.simulator.entryBtn') }}
+				</el-button>
 				<el-button @click="replayDrawerRef?.open(null)">{{ t('message.bubu.routing.historicalReplayBtn') }}</el-button>
 				<el-button v-if="canConfigure" type="primary" @click="ruleDialogRef?.openCreate()">
 					{{ t('message.bubu.routing.newRuleBtn') }}
@@ -339,6 +344,7 @@ onMounted(async () => {
 		/>
 
 		<RoutingReplayDrawer ref="replayDrawerRef" />
+		<PipelineSimulatorDrawer ref="simulatorDrawerRef" />
 	</div>
 </template>
 
