@@ -77,6 +77,7 @@ urlpatterns = (
         # BubuSentry Commercial APIs (/api/v1/)
         # =====================================================================
         path("api/v1/workspaces/", include("apps.workspace.urls")),
+        path("api/v1/pipeline/", include("apps.pipeline.urls")),
         path("api/v1/integrations/", include("apps.integrations.urls")),
         path("api/v1/ingest/", include("apps.integrations.ingest_urls")),
         path("api/v1/enrichments/", include("apps.enrichments.urls")),

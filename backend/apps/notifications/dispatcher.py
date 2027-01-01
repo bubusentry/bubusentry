@@ -277,6 +277,14 @@ def dispatch_channel_notification(
             }
         origin_config_fp = compute_channel_config_fingerprint(decrypted_cfg)
 
+    run_cfg = dict(decrypted_cfg)
+    if config_override:
+        run_cfg.update(config_override)
+    if not is_retry and incident is not None:
+        from .card_spec import resolve_channel_frozen_context
+
+        context = resolve_channel_frozen_context(context, incident=incident, channel_config=run_cfg)
+
     if _target_snapshot_override is not None:
         target_snapshot = dict(_target_snapshot_override)
         plugin_override = dict(config_override or {})
@@ -293,9 +301,6 @@ def dispatch_channel_notification(
     else:
         target_snapshot, plugin_override = {}, dict(config_override or {})
 
-    run_cfg = dict(decrypted_cfg)
-    if config_override:
-        run_cfg.update(config_override)
     if plugin_override:
         run_cfg.update(plugin_override)
 

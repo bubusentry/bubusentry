@@ -16,6 +16,7 @@ import IntegrationAdapterCatalog from './IntegrationAdapterCatalog.vue';
 import IntegrationRotateDialog from './IntegrationRotateDialog.vue';
 import IntegrationInstancesTable from './IntegrationInstancesTable.vue';
 import IntegrationFormDialog from './IntegrationFormDialog.vue';
+import PipelineSimulatorDrawer from '/@/components/bubusentry/PipelineSimulatorDrawer.vue';
 
 const { t } = useI18n();
 const workspaceStore = useWorkspaceStore();
@@ -34,6 +35,7 @@ const secretBanner = ref<SecretBannerState | null>(null);
 const secretBannerRef = ref<InstanceType<typeof IntegrationSecretBanner> | null>(null);
 const formDialogRef = ref<InstanceType<typeof IntegrationFormDialog> | null>(null);
 const rotateDialogRef = ref<InstanceType<typeof IntegrationRotateDialog> | null>(null);
+const simulatorDrawerRef = ref<InstanceType<typeof PipelineSimulatorDrawer> | null>(null);
 
 const debuggerVisible = ref(false);
 const activeIntegration = ref<IntegrationItem | null>(null);
@@ -207,9 +209,14 @@ async function copyText(text: string, label: string) {
 					{{ t('message.bubu.integrations.pageDesc') }}
 				</p>
 			</div>
-			<el-button v-if="canConfigure" type="primary" @click="formDialogRef?.openCreate()">
-				{{ t('message.bubu.integrations.newSourceBtn') }}
-			</el-button>
+			<div style="display: flex; align-items: center; gap: 10px">
+				<el-button @click="simulatorDrawerRef?.open('integration_payload')">
+					{{ t('message.bubu.simulator.entryBtn') }}
+				</el-button>
+				<el-button v-if="canConfigure" type="primary" @click="formDialogRef?.openCreate()">
+					{{ t('message.bubu.integrations.newSourceBtn') }}
+				</el-button>
+			</div>
 		</header>
 
 		<IntegrationSecretBanner
@@ -248,6 +255,7 @@ async function copyText(text: string, label: string) {
 			@edit="(row) => formDialogRef?.openEdit(row)"
 			@toggle-active="toggleActive"
 			@debug="openDebugger"
+			@simulate="(row) => simulatorDrawerRef?.openForIntegration(row)"
 			@rotate="(row) => rotateDialogRef?.open(row)"
 			@delete="handleDelete"
 		/>
@@ -276,6 +284,8 @@ async function copyText(text: string, label: string) {
 			:adapters="adapters"
 			@saved="fetchData"
 		/>
+
+		<PipelineSimulatorDrawer ref="simulatorDrawerRef" />
 	</div>
 </template>
 

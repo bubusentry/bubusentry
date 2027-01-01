@@ -475,6 +475,28 @@ def dispatch_incident_initial_impl(incident_id: int, epoch: int | None = None) -
     }
 
 
+def resolve_incident_group_summary_targets(incident: Incident) -> tuple[list, list[int]]:
+    """
+    Canonical shared target resolver for throttled grouped-alert summary notifications (S20-R05).
+    Used identically by `dispatch_incident_group_summary_impl` and `pipeline.simulator`.
+    """
+    channel_ids: list[int] = [
+        int(cid)
+        for cid in (
+            (incident.routing_rule.notify_channel_ids or [])
+            if (incident.routing_rule and incident.routing_rule.is_active)
+            else []
+        )
+        if str(cid).isdigit()
+    ]
+    if incident.escalation_policy and incident.escalation_policy.is_active:
+        first_step = incident.escalation_policy.steps.order_by("step_order").first()
+        if first_step and first_step.notify_channel_ids:
+            channel_ids.extend(int(cid) for cid in first_step.notify_channel_ids if str(cid).isdigit())
+    recipients = [incident.assignee] if incident.assignee else []
+    return recipients, list(dict.fromkeys(channel_ids))
+
+
 def dispatch_incident_group_summary_impl(incident_id: int) -> dict:
     """
     Send a throttled incremental summary notification when new alerts are grouped into
@@ -553,23 +575,13 @@ def dispatch_incident_group_summary_impl(incident_id: int) -> dict:
     if not incident:
         return {"incident_id": incident_id, "status": "skipped"}
 
-    channel_ids = list(
-        (incident.routing_rule.notify_channel_ids or [])
-        if (incident.routing_rule and incident.routing_rule.is_active)
-        else []
-    )
-    if incident.escalation_policy and incident.escalation_policy.is_active:
-        first_step = incident.escalation_policy.steps.order_by("step_order").first()
-        if first_step and first_step.notify_channel_ids:
-            channel_ids.extend(first_step.notify_channel_ids)
-
+    recipients, channel_ids = resolve_incident_group_summary_targets(incident)
     channels = list(
         NotificationChannel.objects.filter(
             workspace_id=incident.workspace_id, id__in=set(channel_ids), is_active=True
         )
     )
     pending_count = claim["pending_count"]
-    recipients = [incident.assignee] if incident.assignee else []
     context = build_incident_notification_context(incident, event_type="incident.grouped_summary")
     context["pending_group_alerts"] = pending_count
 

@@ -132,7 +132,7 @@ def _extract_incident_label_map(incident: Incident, include_linked_alerts: bool 
     for k, v in (incident.labels_json or {}).items():
         _add(k, v)
 
-    if include_linked_alerts:
+    if include_linked_alerts and getattr(incident, "pk", None):
         alerts = Alert.objects.filter(incident=incident).only("host", "labels_json")[:20]
         for al in alerts:
             if al.host:

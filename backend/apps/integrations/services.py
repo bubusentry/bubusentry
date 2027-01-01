@@ -19,6 +19,8 @@ def run_mapping_pipeline(
     headers: dict[str, str] | None = None,
     mapping_config_override: dict[str, Any] | None = None,
     include_enrichment: bool = True,
+    allow_http_enrichment: bool = True,
+    read_only_enrichment: bool = False,
 ) -> dict[str, Any]:
     """
     Execute Stages 1~5 of the BubuSentry pipeline:
@@ -67,10 +69,16 @@ def run_mapping_pipeline(
         routing_preview = None
 
         if include_enrichment:
-            enrichment_trace = run_enrichment(integration.workspace_id, normalized)
+            enrichment_trace = run_enrichment(
+                integration.workspace_id,
+                normalized,
+                allow_http=allow_http_enrichment,
+                read_only=read_only_enrichment,
+            )
             tag_rules_trace = run_tag_rules(integration.workspace_id, normalized)
             mapped["labels"] = dict(normalized["labels"])
 
+            is_resolved_ev = str(normalized.get("status") or "").lower() == "resolved"
             matched_drop = match_drop_rule(integration.workspace_id, normalized)
             if matched_drop is not None:
                 drop_match_info = {
@@ -78,7 +86,7 @@ def run_mapping_pipeline(
                     "name": matched_drop.name,
                     "description": matched_drop.description,
                 }
-            else:
+            elif not is_resolved_ev:
                 matched_silence = match_silence_rule(integration.workspace_id, normalized)
                 if matched_silence is not None:
                     silence_match_info = {
