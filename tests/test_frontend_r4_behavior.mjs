@@ -6378,6 +6378,21 @@ async function testHomeResponderWorkbenchAndRouting() {
 				listSchedules: async () => ({ count: 1, results: [] }),
 			},
 		},
+		'/@/api/bubusentry/pipeline': {
+			pipelineApi: {
+				configHealth: async () => ({
+					workspace_id: wsState.activeWorkspaceId,
+					filtered_domain: null,
+					checked_at: '2027-01-02T00:00:00Z',
+					duration_ms: 5,
+					healthy: true,
+					summary: { critical: 0, warning: 0, total: 0, by_domain: {} },
+					checks: {},
+					issues: [],
+				}),
+			},
+		},
+		'./HomeConfigHealthCard.vue': stubChild,
 		'./HomeKpiStrip.vue': stubChild,
 		'./HomeMyIncidentsCard.vue': stubChild,
 		'./HomeMyOnCallCard.vue': stubChild,
@@ -6906,8 +6921,344 @@ async function testSprint2001PipelineSimulatorDrawer() {
 	assert.equal(alertsSrc.includes('<PipelineSimulatorDrawer'), true, 'alerts page must mount PipelineSimulatorDrawer');
 }
 
+async function testSprint2002ConfigHealthCheck() {
+	const vue = require('vue');
+	const { parse: parseSfc, compileScript } = require('@vue/compiler-sfc');
+	const zhSrc = fs.readFileSync(path.join(repoRoot, 'web/src/i18n/pages/bubusentry/configHealth/zh-cn.ts'), 'utf8');
+	const enSrc = fs.readFileSync(path.join(repoRoot, 'web/src/i18n/pages/bubusentry/configHealth/en.ts'), 'utf8');
+	const loadTsObj = (src) => {
+		const js = esbuild.transformSync(src, { loader: 'ts', format: 'cjs' }).code;
+		const mod = { exports: {} };
+		new Function('module', 'exports', js)(mod, mod.exports);
+		return mod.exports.default;
+	};
+	const zhObj = loadTsObj(zhSrc).bubu.configHealth;
+	const enObj = loadTsObj(enSrc).bubu.configHealth;
+	const zhKeys = Object.keys(zhObj).sort();
+	const enKeys = Object.keys(enObj).sort();
+	assert.deepEqual(zhKeys, enKeys, 'configHealth zh-cn and en i18n keys must match 100%');
+	for (const k of zhKeys) {
+		const zhVars = [...String(zhObj[k]).matchAll(/\{(\w+)\}/g)].map((m) => m[1]).sort();
+		const enVars = [...String(enObj[k]).matchAll(/\{(\w+)\}/g)].map((m) => m[1]).sort();
+		assert.deepEqual(zhVars, enVars, `configHealth i18n interpolation vars mismatch on key: ${k}`);
+		assert.equal(/[\u4e00-\u9fff]/.test(String(enObj[k])), false, `configHealth en key ${k} must not contain Chinese`);
+	}
+
+	const filesToAudit = [
+		'web/src/views/bubusentry/home/HomeConfigHealthCard.vue',
+		'web/src/components/bubusentry/ConfigHealthBanner.vue',
+		'web/src/utils/configHealthI18n.ts',
+	];
+	for (const rel of filesToAudit) {
+		const src = fs.readFileSync(path.join(repoRoot, rel), 'utf8');
+		const stripped = src.replace(/<!--[\s\S]*?-->/g, '').replace(/\/\*[\s\S]*?\*\//g, '').replace(/\/\/.*$/gm, '');
+		assert.equal(/[\u4e00-\u9fff]/.test(stripped), false, `${rel} must have zero hardcoded Chinese`);
+		assert.equal(/\bisEn\s*\?/.test(stripped), false, `${rel} must not use isEn ? ternaries`);
+		assert.equal(src.split('\n').length <= 800, true, `${rel} must stay <= 800 lines`);
+	}
+
+	const pipelineApiSrc = fs.readFileSync(path.join(repoRoot, 'web/src/api/bubusentry/pipeline.ts'), 'utf8');
+	assert.equal(
+		pipelineApiSrc.includes("'/api/v1/pipeline/config-health/'"),
+		true,
+		'pipelineApi.configHealth must call /api/v1/pipeline/config-health/'
+	);
+
+	for (const rel of [
+		'web/src/views/bubusentry/routing/index.vue',
+		'web/src/views/bubusentry/oncall/index.vue',
+		'web/src/views/bubusentry/notifications/index.vue',
+		'web/src/views/bubusentry/integrations/index.vue',
+	]) {
+		const src = fs.readFileSync(path.join(repoRoot, rel), 'utf8');
+		assert.equal(src.includes('<ConfigHealthBanner'), true, `${rel} must mount ConfigHealthBanner`);
+	}
+
+	// Behavioral mount tests for HomeConfigHealthCard & ConfigHealthBanner
+	function compileSfcLocal(relPath, mocks) {
+		const raw = fs.readFileSync(path.join(repoRoot, relPath), 'utf8');
+		const { descriptor } = parseSfc(raw, { filename: relPath });
+		const compiled = compileScript(descriptor, { id: relPath });
+		const js = esbuild.transformSync(compiled.content, { loader: 'ts', format: 'cjs' }).code;
+		const mod = { exports: {} };
+		const customReq = (id) => {
+			if (id in mocks) return mocks[id];
+			throw new Error(`Unexpected import ${id} in ${relPath}`);
+		};
+		new Function('require', 'module', 'exports', js)(customReq, mod, mod.exports);
+		const comp = mod.exports.default || mod.exports;
+		comp.render = () => vue.h('div');
+		return comp;
+	}
+
+	const iconsProxy = new Proxy({}, { get: () => vue.defineComponent({ render: () => vue.h('span') }) });
+	const i18nModJs = esbuild.transformSync(
+		fs.readFileSync(path.join(repoRoot, 'web/src/utils/configHealthI18n.ts'), 'utf8'),
+		{ loader: 'ts', format: 'cjs' }
+	).code;
+	const i18nMod = { exports: {} };
+	new Function('module', 'exports', i18nModJs)(i18nMod, i18nMod.exports);
+	const i18nHelpers = i18nMod.exports;
+
+	// S20-02-R02: identity_binding_missing action semantics per role & includes_current_user
+	const identOtherIssue = {
+		id: 'identity_binding_missing:notification_channel:9',
+		check: 'identity',
+		domain: 'notifications',
+		severity: 'warning',
+		code: 'identity_binding_missing',
+		resource_type: 'notification_channel',
+		resource_id: 9,
+		resource_name: 'Feishu Prod',
+		route_path: '/bubusentry/notifications',
+		route_query: { tab: 'prefs' },
+		details: { includes_current_user: false },
+		message: '',
+	};
+	const identSelfIssue = {
+		...identOtherIssue,
+		details: { includes_current_user: true },
+	};
+	assert.equal(
+		i18nHelpers.resolveConfigHealthAction(identOtherIssue, { canConfigure: true, isPlatformSuperuser: false }),
+		null,
+		'Workspace ADMIN must not be sent to own personal prefs when only teammates lack bindings'
+	);
+	assert.equal(
+		i18nHelpers.resolveConfigHealthAction(identOtherIssue, { canConfigure: true, isPlatformSuperuser: true })?.path,
+		'/system/identity',
+		'Platform superuser should be routed to /system/identity for teammate identity sync'
+	);
+	const selfAct = i18nHelpers.resolveConfigHealthAction(identSelfIssue, { canConfigure: false, isPlatformSuperuser: false });
+	assert.equal(selfAct?.path, '/bubusentry/notifications');
+	assert.equal(selfAct?.query?.tab, 'prefs');
+	assert.equal(selfAct?.labelKey, 'message.bubu.configHealth.bindSelfBtn');
+
+	const pushedRoutes = [];
+	const homeCardComp = compileSfcLocal('web/src/views/bubusentry/home/HomeConfigHealthCard.vue', {
+		vue,
+		'vue-i18n': { useI18n: () => ({ t: (k) => k }) },
+		'vue-router': { useRouter: () => ({ push: (r) => pushedRoutes.push(r) }) },
+		'@element-plus/icons-vue': iconsProxy,
+		'/@/utils/configHealthI18n': i18nHelpers,
+	});
+
+	const mountSimple = (comp, propsData) => {
+		let exposed = null;
+		const root = vue.defineComponent({
+			setup() {
+				const r = vue.ref(null);
+				vue.onMounted(() => {
+					exposed = r.value;
+				});
+				return () => vue.h(comp, { ref: r, ...propsData });
+			},
+		});
+		const renderer = vue.createRenderer({
+			patchProp() {},
+			insert() {},
+			remove() {},
+			createElement: () => ({}),
+			createText: () => ({}),
+			createComment: () => ({}),
+			setText() {},
+			setElementText() {},
+			parentNode: () => null,
+			nextSibling: () => null,
+		});
+		const app = renderer.createApp(root);
+		app.mount({});
+		return { app, st: exposed };
+	};
+
+	// Option A: 0 issues -> HomeConfigHealthCard stays hidden (0px vertical footprint)
+	const { app: appHealthy, st: stHealthy } = mountSimple(homeCardComp, {
+		workspaceId: 1,
+		canConfigure: true,
+		health: {
+			workspace_id: 1,
+			filtered_domain: null,
+			checked_at: '2027-01-02T00:00:00Z',
+			duration_ms: 4,
+			healthy: true,
+			summary: { critical: 0, warning: 0, total: 0, by_domain: {} },
+			checks: {},
+			issues: [],
+		},
+	});
+	assert.equal(stHealthy.visible, false, 'HomeConfigHealthCard must stay hidden when 0 issues');
+	appHealthy.unmount();
+
+	const sampleIssue = {
+		id: 'routing_dead_channel:routing_rule:5',
+		check: 'routing',
+		domain: 'routing',
+		severity: 'critical',
+		code: 'routing_dead_channel',
+		resource_type: 'routing_rule',
+		resource_id: 5,
+		resource_name: 'Rule A',
+		route_path: '/bubusentry/routing',
+		route_query: {},
+		details: {},
+		message: '',
+	};
+
+	// VIEWER (canConfigure=false) sees card but cannot navigate via fix button
+	const { app: appViewer, st: stViewer } = mountSimple(homeCardComp, {
+		workspaceId: 1,
+		canConfigure: false,
+		health: {
+			workspace_id: 1,
+			filtered_domain: null,
+			checked_at: '2027-01-02T00:00:00Z',
+			duration_ms: 4,
+			healthy: false,
+			summary: { critical: 1, warning: 0, total: 1, by_domain: {} },
+			checks: {},
+			issues: [sampleIssue],
+		},
+	});
+	assert.equal(stViewer.visible, true, 'VIEWER must see config health findings');
+	assert.equal(stViewer.expanded, true, 'Critical findings must default to expanded');
+	stViewer.navigateToIssue(sampleIssue);
+	assert.equal(pushedRoutes.length, 0, 'VIEWER must not navigate via fix action');
+	appViewer.unmount();
+
+	// ADMIN (canConfigure=true) navigates cleanly
+	const { app: appAdmin, st: stAdmin } = mountSimple(homeCardComp, {
+		workspaceId: 1,
+		canConfigure: true,
+		health: {
+			workspace_id: 1,
+			filtered_domain: null,
+			checked_at: '2027-01-02T00:00:00Z',
+			duration_ms: 4,
+			healthy: false,
+			summary: { critical: 1, warning: 0, total: 1, by_domain: {} },
+			checks: {},
+			issues: [sampleIssue],
+		},
+	});
+	stAdmin.navigateToIssue(sampleIssue);
+	assert.equal(pushedRoutes.length, 1);
+	assert.equal(pushedRoutes[0].path, '/bubusentry/routing');
+	appAdmin.unmount();
+
+	// ConfigHealthBanner race-guard on workspace switch + 0-issue hidden + S20-02-R01 activeTab sync
+	const wsState = vue.reactive({ activeWorkspaceId: 1, isPlatformSuperuser: false });
+	const ws1Req = deferred();
+	const ws2Req = deferred();
+	const selectedTabs = [];
+	const bannerComp = compileSfcLocal('web/src/components/bubusentry/ConfigHealthBanner.vue', {
+		vue,
+		'vue-i18n': { useI18n: () => ({ t: (k) => k }) },
+		'vue-router': {
+			// Simulate stale route.query.tab='policies' while activeTab was switched back to 'schedules'
+			useRoute: () => ({ path: '/bubusentry/oncall', query: { tab: 'policies' } }),
+			useRouter: () => ({ push: (r) => pushedRoutes.push(r) }),
+		},
+		'@element-plus/icons-vue': iconsProxy,
+		'/@/stores/workspace': { useWorkspaceStore: () => wsState },
+		'/@/utils/configHealthI18n': i18nHelpers,
+		'/@/api/bubusentry/pipeline': {
+			pipelineApi: {
+				configHealth: () => (wsState.activeWorkspaceId === 1 ? ws1Req.promise : ws2Req.promise),
+			},
+		},
+	});
+	const { app: appBanner, st: stBanner } = mountSimple(bannerComp, {
+		domain: 'oncall',
+		canConfigure: true,
+		activeTab: 'schedules',
+		onSelectTab: (tab) => selectedTabs.push(tab),
+	});
+	const schedIssue = {
+		...sampleIssue,
+		domain: 'oncall',
+		code: 'oncall_coverage_gap',
+		route_path: '/bubusentry/oncall',
+		route_query: { tab: 'schedules' },
+	};
+	const policyIssue = {
+		...sampleIssue,
+		domain: 'oncall',
+		code: 'escalation_no_steps',
+		route_path: '/bubusentry/oncall',
+		route_query: { tab: 'policies' },
+	};
+	assert.equal(
+		stBanner.resolveVisibleAction(schedIssue),
+		null,
+		'S20-02-R01: Banner must hide jump button when activeTab already equals target tab even if route.query.tab is stale'
+	);
+	assert.ok(
+		stBanner.resolveVisibleAction(policyIssue),
+		'S20-02-R01: Banner must show jump button for policies when activeTab is schedules even if route.query.tab is policies'
+	);
+	const routesBeforeJump = pushedRoutes.length;
+	stBanner.jumpToIssue(policyIssue);
+	assert.equal(pushedRoutes.length, routesBeforeJump, 'Same-page tab switch must emit select-tab instead of no-op router.push');
+	assert.deepEqual(selectedTabs, ['policies'], 'S20-02-R01: jumpToIssue must emit select-tab with target tab');
+
+	wsState.activeWorkspaceId = 2;
+	await vue.nextTick();
+	ws2Req.resolve({
+		workspace_id: 2,
+		filtered_domain: 'oncall',
+		checked_at: '2027-01-02T00:00:00Z',
+		duration_ms: 3,
+		healthy: true,
+		summary: { critical: 0, warning: 0, total: 0, by_domain: {} },
+		checks: {},
+		issues: [],
+	});
+	await new Promise((r) => setTimeout(r, 15));
+	assert.equal(stBanner.visible, false, 'Banner must stay hidden when WS2 has 0 issues');
+
+	// Late WS1 critical response MUST be ignored
+	ws1Req.resolve({
+		workspace_id: 1,
+		filtered_domain: 'oncall',
+		checked_at: '2027-01-02T00:00:00Z',
+		duration_ms: 3,
+		healthy: false,
+		summary: { critical: 1, warning: 0, total: 1, by_domain: {} },
+		checks: {},
+		issues: [sampleIssue],
+	});
+	await new Promise((r) => setTimeout(r, 15));
+	assert.equal(stBanner.visible, false, 'Late WS1 response must not overwrite WS2 healthy state');
+	appBanner.unmount();
+
+	// S20-H03 & S20-H04: gateway heartbeat_timeout localized label + profile-updated banner refresh hook
+	const zhDict = loadTsObj(zhSrc).bubu.configHealth;
+	const enDict = loadTsObj(enSrc).bubu.configHealth;
+	assert.equal(
+		i18nHelpers.configHealthGatewayStatusLabel((k) => zhDict[k.split('.').pop()], 'heartbeat_timeout'),
+		'心跳超时',
+		'S20-H03: heartbeat_timeout must render localized Chinese label'
+	);
+	assert.equal(
+		i18nHelpers.configHealthGatewayStatusLabel((k) => enDict[k.split('.').pop()], 'heartbeat_timeout'),
+		'Heartbeat Timeout',
+		'S20-H03: heartbeat_timeout must render localized English label'
+	);
+	const prefsTabSrc = fs.readFileSync(
+		path.join(repoRoot, 'web/src/views/bubusentry/notifications/NotificationPrefsTab.vue'),
+		'utf8'
+	);
+	const notifIndexSrc = fs.readFileSync(
+		path.join(repoRoot, 'web/src/views/bubusentry/notifications/index.vue'),
+		'utf8'
+	);
+	assert.equal(prefsTabSrc.includes("emit('profile-updated')"), true, 'S20-H04: NotificationPrefsTab must emit profile-updated');
+	assert.equal(notifIndexSrc.includes('@profile-updated='), true, 'S20-H04: notifications/index.vue must refresh health banner on profile-updated');
+}
+
 await testSprint1907PolicyUiAndCardReceipts();
 await testSprint2001PipelineSimulatorDrawer();
+await testSprint2002ConfigHealthCheck();
 console.log('ALL FRONTEND R4 BEHAVIOR TESTS PASSED');
 console.log('ALL FRONTEND R5 BEHAVIOR TESTS PASSED');
 console.log('ALL FRONTEND R6 BEHAVIOR TESTS PASSED');
@@ -6931,3 +7282,4 @@ console.log('ALL FRONTEND PLUGIN METADATA BILINGUAL I18N & FALLBACK TESTS PASSED
 console.log('ALL FRONTEND MULTI-RESOLUTION RESPONSIVE & CATALOG COLLAPSE TESTS PASSED');
 console.log('ALL FRONTEND SPRINT 19-07 POLICY UI & CARD RECEIPTS TESTS PASSED');
 console.log('ALL FRONTEND SPRINT 20-01 PIPELINE SIMULATOR TESTS PASSED');
+console.log('ALL FRONTEND SPRINT 20-02 CONFIG HEALTH CHECK TESTS PASSED');

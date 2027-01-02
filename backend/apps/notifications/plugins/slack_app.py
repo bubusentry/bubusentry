@@ -644,6 +644,10 @@ class SlackAppPlugin(BaseLongConnectionPlugin):
             "outcome": outcome,
         }
 
+    def expects_gateway_connection(self, config: dict[str, Any] | None) -> bool:
+        """Slack App only needs a persistent Socket Mode gateway when `app_token` is configured."""
+        return bool(str((config or {}).get("app_token") or "").strip())
+
     async def run_channel_loop(
         self,
         channel_id: int,

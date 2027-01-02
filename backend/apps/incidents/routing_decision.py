@@ -93,6 +93,52 @@ def compute_group_key(workspace_id: int, rule: RoutingRule, event_dict: dict[str
     return hashlib.sha256(raw.encode("utf-8")).hexdigest()
 
 
+_UNSET = object()
+
+
+def _clean_channel_ids(raw_ids) -> list[int]:
+    return [int(c) for c in (raw_ids or []) if str(c).isdigit()]
+
+
+def resolve_direct_routing_channel_ids(rule: RoutingRule, *, schedule=_UNSET) -> list[int]:
+    """
+    Single authoritative channel-ID resolver for direct (non-escalation-policy) RoutingRule dispatch.
+    Shared by `resolve_routing_rule_targets`, `dispatch_service`, and `config_health` (S20-H01):
+      - Always includes `rule.notify_channel_ids`
+      - Inherits `target_schedule.notify_channel_ids` ONLY when bound to an ACTIVE schedule
+      - Passing `schedule=None` or a preloaded object avoids lazy FK queries (O(1) batch safety)
+    """
+    channel_ids = _clean_channel_ids(rule.notify_channel_ids)
+    if rule.target_type == RoutingTargetType.SCHEDULE:
+        sched = getattr(rule, "target_schedule", None) if schedule is _UNSET else schedule
+        if sched is not None and bool(getattr(sched, "is_active", False)) and sched.notify_channel_ids:
+            channel_ids.extend(_clean_channel_ids(sched.notify_channel_ids))
+    return list(dict.fromkeys(channel_ids))
+
+
+def resolve_escalation_step_channel_ids(step, *, routing_rule: RoutingRule | None = None, schedule=_UNSET) -> list[int]:
+    """
+    Single authoritative channel-ID resolver for an EscalationStep (L1..Ln).
+    Shared by `escalation_service`, `resolve_routing_rule_targets`, and `config_health` (S20-H01):
+      - Always includes `step.notify_channel_ids`
+      - Inherits `step.schedule.notify_channel_ids` ONLY when bound to an ACTIVE schedule
+      - Inherits active `routing_rule.notify_channel_ids` ONLY on `step_order == 1` (never L2+)
+      - Passing `schedule=None` or a preloaded object avoids lazy FK queries (O(1) batch safety)
+    """
+    channel_ids = _clean_channel_ids(step.notify_channel_ids)
+    sched = getattr(step, "schedule", None) if schedule is _UNSET else schedule
+    if sched is not None and bool(getattr(sched, "is_active", False)) and sched.notify_channel_ids:
+        channel_ids.extend(_clean_channel_ids(sched.notify_channel_ids))
+    if (
+        int(getattr(step, "step_order", 0) or 0) == 1
+        and routing_rule is not None
+        and routing_rule.is_active
+        and routing_rule.notify_channel_ids
+    ):
+        channel_ids.extend(_clean_channel_ids(routing_rule.notify_channel_ids))
+    return list(dict.fromkeys(channel_ids))
+
+
 def resolve_routing_rule_targets(rule: RoutingRule) -> tuple[Any, Team | None, list, list[int]]:
     """
     Resolve (primary_assignee, team, all_recipients, effective_channel_ids) for a RoutingRule.
@@ -101,7 +147,7 @@ def resolve_routing_rule_targets(rule: RoutingRule) -> tuple[Any, Team | None, l
     """
     team = rule.target_team
     recipients: list = []
-    channel_ids: list[int] = [int(c) for c in (rule.notify_channel_ids or []) if str(c).isdigit()]
+    channel_ids: list[int] = resolve_direct_routing_channel_ids(rule)
 
     if rule.target_type == RoutingTargetType.ESCALATION_POLICY and rule.escalation_policy:
         policy = rule.escalation_policy
@@ -111,13 +157,7 @@ def resolve_routing_rule_targets(rule: RoutingRule) -> tuple[Any, Team | None, l
         first_step = policy.steps.select_related("schedule", "target_team").order_by("step_order").first()
         if first_step:
             recipients = resolve_step_recipients(first_step)
-            for cid in first_step.notify_channel_ids or []:
-                if str(cid).isdigit():
-                    channel_ids.append(int(cid))
-            if first_step.schedule and first_step.schedule.notify_channel_ids:
-                for cid in first_step.schedule.notify_channel_ids:
-                    if str(cid).isdigit():
-                        channel_ids.append(int(cid))
+            channel_ids = resolve_escalation_step_channel_ids(first_step, routing_rule=rule)
     elif rule.target_type == RoutingTargetType.SCHEDULE and rule.target_schedule:
         sched = rule.target_schedule
         team = team or sched.team
@@ -126,9 +166,6 @@ def resolve_routing_rule_targets(rule: RoutingRule) -> tuple[Any, Team | None, l
             u = User.objects.filter(pk=resolved["user_id"], is_active=True).first()
             if u:
                 recipients = [u]
-        for cid in sched.notify_channel_ids or []:
-            if str(cid).isdigit():
-                channel_ids.append(int(cid))
     elif rule.target_type == RoutingTargetType.TEAM and rule.target_team:
         recipients = resolve_team_effective_users(rule.target_team)
     elif rule.target_type == RoutingTargetType.DEPT:

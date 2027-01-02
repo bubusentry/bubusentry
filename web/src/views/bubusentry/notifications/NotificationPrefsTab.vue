@@ -17,6 +17,10 @@ const props = defineProps<{
 	buildIdentitySubmitMap: (providers: IdentityProviderMeta[], formMap: Record<string, string>) => Record<string, string>;
 }>();
 
+const emit = defineEmits<{
+	(e: 'profile-updated'): void;
+}>();
+
 const { t } = useI18n();
 
 const prefsLoading = ref(false);
@@ -91,6 +95,7 @@ async function saveMyProfile() {
 		});
 		ElMessage.success(t('message.bubu.notifications.identitySaved'));
 		await fetchMyPrefs();
+		emit('profile-updated');
 	} finally {
 		profileIdentitySaving.value = false;
 	}

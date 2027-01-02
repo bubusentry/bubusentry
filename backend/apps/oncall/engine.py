@@ -1,5 +1,5 @@
 """Pure on-call rotation calculation, override resolution, 30-day calendar & escalation target resolver."""
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone as dt_timezone
 from typing import Any
 from zoneinfo import ZoneInfo
 
@@ -245,6 +245,221 @@ def generate_schedule_calendar(
     return calendar
 
 
+def _collect_local_dates_for_interval(start_utc: datetime, end_utc: datetime, tz_name: str) -> list[str]:
+    """Return sorted local YYYY-MM-DD strings touched by half-open interval `[start_utc, end_utc)`."""
+    if end_utc <= start_utc:
+        return []
+    local_start = _to_tz(start_utc, tz_name)
+    local_end_inclusive = _to_tz(end_utc - timedelta(microseconds=1), tz_name)
+    cur = local_start.date()
+    end_date = local_end_inclusive.date()
+    dates: list[str] = []
+    while cur <= end_date:
+        dates.append(cur.isoformat())
+        cur += timedelta(days=1)
+    return dates
+
+
+def find_schedule_coverage_gaps(
+    schedule: OnCallSchedule,
+    *,
+    start_dt: datetime | None = None,
+    days: int = 7,
+    layers: list[OnCallLayer] | None = None,
+    overrides: list[OnCallOverride] | None = None,
+    users_by_id: dict[int, Any] | None = None,
+) -> dict[str, Any]:
+    """
+    Pure sweep-line coverage gap & inactive-member analyzer for an `OnCallSchedule` over `[start_dt, start_dt + days)`.
+    Shared by S20-02 Configuration Health Check (7-day check) and S21-01 On-Call Calendar Gap Highlighting (14-day).
+
+    Optional preloaded `layers`, `overrides`, and `users_by_id` guarantee O(1) SQL queries in batch checks.
+    """
+    days = max(1, min(90, int(days)))
+    window_start = start_dt or timezone.now()
+    if timezone.is_naive(window_start):
+        window_start = timezone.make_aware(window_start, timezone.get_current_timezone())
+    window_start_utc = window_start.astimezone(dt_timezone.utc)
+    window_end_utc = window_start_utc + timedelta(days=days)
+    tz_name = schedule.timezone_name or "Asia/Shanghai"
+
+    if layers is None:
+        eff_layers = list(schedule.layers.all().order_by("priority", "id"))
+    else:
+        eff_layers = sorted(layers, key=lambda l: (l.priority, l.id))
+
+    if overrides is None:
+        eff_overrides = list(
+            schedule.overrides.filter(ends_at__gt=window_start_utc, starts_at__lt=window_end_utc).order_by(
+                "-created_at"
+            )
+        )
+    else:
+        eff_overrides = sorted(
+            [ov for ov in overrides if ov.ends_at > window_start_utc and ov.starts_at < window_end_utc],
+            key=lambda ov: ov.created_at,
+            reverse=True,
+        )
+
+    overlapping_layers: list[OnCallLayer] = []
+    referenced_uids: set[int] = set()
+    for layer in eff_layers:
+        if layer.start_time >= window_end_utc:
+            continue
+        if layer.end_time and layer.end_time <= window_start_utc:
+            continue
+        overlapping_layers.append(layer)
+        for raw_uid in layer.user_ids or []:
+            if str(raw_uid).isdigit():
+                referenced_uids.add(int(raw_uid))
+
+    for ov in eff_overrides:
+        if ov.user_id:
+            referenced_uids.add(int(ov.user_id))
+
+    if users_by_id is None:
+        loaded_users = {
+            u.id: u
+            for u in User.objects.filter(id__in=referenced_uids).only("id", "username", "name", "is_active")
+        }
+    else:
+        loaded_users = users_by_id
+
+    inactive_uids = sorted(
+        uid for uid in referenced_uids if uid in loaded_users and not getattr(loaded_users[uid], "is_active", False)
+    )
+    missing_uids = sorted(uid for uid in referenced_uids if uid not in loaded_users)
+
+    # Normalize ALL transition boundaries to UTC so DST transitions never skew elapsed seconds
+    boundaries: set[datetime] = {window_start_utc, window_end_utc}
+    for ov in eff_overrides:
+        ov_s = ov.starts_at.astimezone(dt_timezone.utc)
+        ov_e = ov.ends_at.astimezone(dt_timezone.utc)
+        if window_start_utc < ov_s < window_end_utc:
+            boundaries.add(ov_s)
+        if window_start_utc < ov_e < window_end_utc:
+            boundaries.add(ov_e)
+
+    for layer in overlapping_layers:
+        l_start_utc = layer.start_time.astimezone(dt_timezone.utc)
+        l_end_utc = layer.end_time.astimezone(dt_timezone.utc) if layer.end_time else None
+        eff_s_utc = max(window_start_utc, l_start_utc)
+        eff_e_utc = min(window_end_utc, l_end_utc) if l_end_utc else window_end_utc
+        if window_start_utc < eff_s_utc < window_end_utc:
+            boundaries.add(eff_s_utc)
+        if window_start_utc < eff_e_utc < window_end_utc:
+            boundaries.add(eff_e_utc)
+
+        local_start = _to_tz(l_start_utc, tz_name)
+        anchor = local_start.replace(hour=min(23, int(layer.handoff_hour or 0)), minute=0, second=0, microsecond=0)
+        interval = max(1, int(layer.rotation_interval or 1))
+        unit_seconds = 86400 * 7 if layer.rotation_type == RotationType.WEEKLY else 86400
+        step_seconds = unit_seconds * interval
+
+        eff_s_local = _to_tz(eff_s_utc, tz_name)
+        eff_e_local = _to_tz(eff_e_utc, tz_name)
+        if eff_s_local >= anchor:
+            first_k = max(0, int((eff_s_local - anchor).total_seconds() // step_seconds))
+        else:
+            first_k = 0
+
+        k = first_k
+        while True:
+            cand_local = anchor + timedelta(seconds=k * step_seconds)
+            cand_utc = cand_local.astimezone(dt_timezone.utc)
+            if cand_utc >= eff_e_utc:
+                # Guard one extra step past spring-forward DST offset shift before breaking
+                if cand_local >= eff_e_local + timedelta(hours=2):
+                    break
+            elif cand_utc > eff_s_utc:
+                boundaries.add(cand_utc)
+            k += 1
+
+    sorted_pts = sorted(boundaries)
+    raw_gaps: list[tuple[datetime, datetime, str]] = []
+    covered_seconds = 0.0
+
+    for idx in range(len(sorted_pts) - 1):
+        seg_start = sorted_pts[idx]
+        seg_end = sorted_pts[idx + 1]
+        seg_secs = (seg_end - seg_start).total_seconds()
+        if seg_secs <= 0:
+            continue
+        mid = seg_start + (seg_end - seg_start) / 2
+
+        # Mirror resolve_oncall_user(): skip deleted user IDs and fall through to lower-priority layers
+        resolved_user = None
+        saw_missing_user = False
+
+        matched_ov = next((ov for ov in eff_overrides if ov.starts_at <= mid < ov.ends_at), None)
+        if matched_ov is not None:
+            ov_user = loaded_users.get(matched_ov.user_id)
+            if ov_user is not None:
+                resolved_user = ov_user
+            else:
+                saw_missing_user = True
+
+        if resolved_user is None:
+            for layer in overlapping_layers:
+                uid = _resolve_layer_user_id(layer, mid, tz_name)
+                if uid is None:
+                    continue
+                cand_user = loaded_users.get(uid)
+                if cand_user is not None:
+                    resolved_user = cand_user
+                    break
+                saw_missing_user = True
+
+        if resolved_user is None:
+            raw_gaps.append((seg_start, seg_end, "missing_user" if saw_missing_user else "no_shift"))
+        elif not getattr(resolved_user, "is_active", False):
+            raw_gaps.append((seg_start, seg_end, "inactive_user"))
+        else:
+            covered_seconds += seg_secs
+
+    # Merge contiguous gap segments with identical reason
+    merged_gaps: list[dict[str, Any]] = []
+    gap_date_set: set[str] = set()
+    total_gap_seconds = 0.0
+    gap_reasons: set[str] = set()
+
+    for g_start, g_end, reason in raw_gaps:
+        total_gap_seconds += (g_end - g_start).total_seconds()
+        gap_reasons.add(reason)
+        gap_date_set.update(_collect_local_dates_for_interval(g_start, g_end, tz_name))
+        if merged_gaps and merged_gaps[-1]["_end"] == g_start and merged_gaps[-1]["reason"] == reason:
+            merged_gaps[-1]["_end"] = g_end
+        else:
+            merged_gaps.append({"_start": g_start, "_end": g_end, "reason": reason})
+
+    gap_intervals = [
+        {
+            "starts_at": item["_start"].isoformat(),
+            "ends_at": item["_end"].isoformat(),
+            "duration_minutes": max(1, int(round((item["_end"] - item["_start"]).total_seconds() / 60))),
+            "reason": item["reason"],
+        }
+        for item in merged_gaps
+    ]
+    total_window_seconds = max(1.0, (window_end_utc - window_start_utc).total_seconds())
+    covered_ratio = min(1.0, max(0.0, covered_seconds / total_window_seconds))
+    return {
+        "schedule_id": schedule.id,
+        "window_start": window_start_utc.isoformat(),
+        "window_end": window_end_utc.isoformat(),
+        "days": days,
+        "has_gaps": bool(gap_intervals),
+        "fully_uncovered": covered_seconds <= 0.0,
+        "covered_ratio": round(covered_ratio, 4),
+        "total_gap_hours": round(total_gap_seconds / 3600.0, 1),
+        "gap_reasons": sorted(gap_reasons),
+        "gap_intervals": gap_intervals,
+        "gap_dates": sorted(gap_date_set),
+        "inactive_user_ids": inactive_uids,
+        "missing_user_ids": missing_uids,
+    }
+
+
 def resolve_step_recipients(step: EscalationStep, at_time: datetime | None = None) -> list:
     """Resolve concrete Django User instances for an EscalationStep (schedule / team / dept / role / users)."""
     if step.target_type == EscalationTargetType.SCHEDULE and step.schedule_id:
@@ -376,15 +591,10 @@ def simulate_escalation_policy_at_time(
             elif step.target_type == EscalationTargetType.USERS:
                 source_detail = f"指定人员（{len(recipients)} 人）"
 
-        # Resolve effective channels for this step (same precedence as live dispatch)
-        step_cids: list[int] = []
-        for cid in step.notify_channel_ids or []:
-            if str(cid).isdigit():
-                step_cids.append(int(cid))
-        if step.schedule and step.schedule.notify_channel_ids:
-            for cid in step.schedule.notify_channel_ids:
-                if str(cid).isdigit():
-                    step_cids.append(int(cid))
+        # Resolve effective channels for this step (reusing authoritative live-dispatch resolver)
+        from apps.incidents.routing_decision import resolve_escalation_step_channel_ids
+
+        step_cids = resolve_escalation_step_channel_ids(step)
         for cid in base_extra_cids:
             step_cids.append(cid)
         dedup_cids = list(dict.fromkeys(step_cids))

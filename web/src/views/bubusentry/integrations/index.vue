@@ -16,6 +16,7 @@ import IntegrationAdapterCatalog from './IntegrationAdapterCatalog.vue';
 import IntegrationRotateDialog from './IntegrationRotateDialog.vue';
 import IntegrationInstancesTable from './IntegrationInstancesTable.vue';
 import IntegrationFormDialog from './IntegrationFormDialog.vue';
+import ConfigHealthBanner from '/@/components/bubusentry/ConfigHealthBanner.vue';
 import PipelineSimulatorDrawer from '/@/components/bubusentry/PipelineSimulatorDrawer.vue';
 
 const { t } = useI18n();
@@ -36,6 +37,7 @@ const secretBannerRef = ref<InstanceType<typeof IntegrationSecretBanner> | null>
 const formDialogRef = ref<InstanceType<typeof IntegrationFormDialog> | null>(null);
 const rotateDialogRef = ref<InstanceType<typeof IntegrationRotateDialog> | null>(null);
 const simulatorDrawerRef = ref<InstanceType<typeof PipelineSimulatorDrawer> | null>(null);
+const healthBannerRef = ref<InstanceType<typeof ConfigHealthBanner> | null>(null);
 
 const debuggerVisible = ref(false);
 const activeIntegration = ref<IntegrationItem | null>(null);
@@ -146,6 +148,7 @@ function handleUpdated(updated: IntegrationItem) {
 		};
 	}
 	fetchData();
+	healthBannerRef.value?.refresh?.();
 }
 
 async function toggleActive(item: IntegrationItem) {
@@ -153,12 +156,14 @@ async function toggleActive(item: IntegrationItem) {
 	ElMessage.success(
 		item.is_active ? t('message.bubu.integrations.msgEnabled') : t('message.bubu.integrations.msgDisabled')
 	);
+	healthBannerRef.value?.refresh?.();
 }
 
 function handleCredentialsRotated(banner: SecretBannerState) {
 	secretBanner.value = banner;
 	secretBannerRef.value?.resetEditing();
 	fetchData();
+	healthBannerRef.value?.refresh?.();
 }
 
 async function handleDelete(item: IntegrationItem) {
@@ -173,6 +178,7 @@ async function handleDelete(item: IntegrationItem) {
 	}
 	ElMessage.success(t('message.bubu.integrations.msgDeleted'));
 	await fetchData();
+	healthBannerRef.value?.refresh?.();
 }
 
 function openDebugger(item: IntegrationItem) {
@@ -218,6 +224,8 @@ async function copyText(text: string, label: string) {
 				</el-button>
 			</div>
 		</header>
+
+		<ConfigHealthBanner ref="healthBannerRef" domain="integrations" :can-configure="canConfigure" />
 
 		<IntegrationSecretBanner
 			ref="secretBannerRef"
@@ -282,7 +290,7 @@ async function copyText(text: string, label: string) {
 			v-model="debuggerVisible"
 			:integration="activeIntegration"
 			:adapters="adapters"
-			@saved="fetchData"
+			@saved="() => { fetchData(); healthBannerRef?.refresh?.(); }"
 		/>
 
 		<PipelineSimulatorDrawer ref="simulatorDrawerRef" />

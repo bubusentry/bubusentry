@@ -23,6 +23,7 @@ import OnCallSchedulesTab from './OnCallSchedulesTab.vue';
 import OnCallPoliciesTab from './OnCallPoliciesTab.vue';
 import MyOnCallTab from './MyOnCallTab.vue';
 import ServiceCalendarTab from './ServiceCalendarTab.vue';
+import ConfigHealthBanner from '/@/components/bubusentry/ConfigHealthBanner.vue';
 
 const { t } = useI18n();
 const workspaceStore = useWorkspaceStore();
@@ -40,6 +41,18 @@ const schedulesTabRef = ref<InstanceType<typeof OnCallSchedulesTab> | null>(null
 const policiesTabRef = ref<InstanceType<typeof OnCallPoliciesTab> | null>(null);
 const serviceCalendarTabRef = ref<InstanceType<typeof ServiceCalendarTab> | null>(null);
 const myOnCallTabRef = ref<InstanceType<typeof MyOnCallTab> | null>(null);
+const healthBannerRef = ref<InstanceType<typeof ConfigHealthBanner> | null>(null);
+
+function handleSelectHealthTab(tab: string) {
+	if (tab === 'schedules' || tab === 'my' || tab === 'calendars' || tab === 'policies') {
+		activeTab.value = tab;
+	}
+}
+
+async function handleMutationRefresh() {
+	await fetchAll();
+	healthBannerRef.value?.refresh?.();
+}
 
 const loading = ref(false);
 const detailScopeGen = ref(0);
@@ -192,6 +205,14 @@ onMounted(async () => {
 			</div>
 		</header>
 
+		<ConfigHealthBanner
+			ref="healthBannerRef"
+			domain="oncall"
+			:can-configure="canConfigure"
+			:active-tab="activeTab"
+			@select-tab="handleSelectHealthTab"
+		/>
+
 		<el-tabs v-model="activeTab" class="main-tabs" v-loading="loading">
 			<el-tab-pane :label="t('message.bubu.oncall.tabSchedules')" name="schedules">
 				<OnCallSchedulesTab
@@ -208,7 +229,7 @@ onMounted(async () => {
 					:org-teams-map="orgTeamsMap"
 					:can-handle="canHandle"
 					:can-configure="canConfigure"
-					@refresh-all="fetchAll"
+					@refresh-all="handleMutationRefresh"
 				/>
 			</el-tab-pane>
 
@@ -229,7 +250,7 @@ onMounted(async () => {
 					:can-configure="canConfigure"
 					:get-workspace-scope-gen="() => workspaceScopeGen"
 					@fetch="fetchPolicies"
-					@refresh-all="fetchAll"
+					@refresh-all="handleMutationRefresh"
 				/>
 			</el-tab-pane>
 
