@@ -674,7 +674,10 @@ onMounted(async () => {
 				</el-button>
 				<el-button @click="fetchIncidents()">{{ t('message.bubu.domain.actions.refresh') }}</el-button>
 				<el-tooltip :content="t('message.bubu.workbench.shortcuts.entryTooltip')" placement="bottom">
-					<el-button plain @click="shortcutHelpVisible = true">?</el-button>
+					<el-button plain class="shortcut-trigger-btn" @click="shortcutHelpVisible = true">
+						<kbd class="kbd-chip">?</kbd>
+						<span>{{ t('message.bubu.workbench.shortcuts.entryBtn') }}</span>
+					</el-button>
 				</el-tooltip>
 			</div>
 		</header>
@@ -685,6 +688,7 @@ onMounted(async () => {
 			:can-manage-workspace="caps.can_configure"
 			:current-filters="savedFiltersSnapshot"
 			@apply="applySavedViewFilters"
+			@clear="applySavedViewFilters({})"
 		/>
 
 		<IncidentScopeBar
@@ -692,6 +696,7 @@ onMounted(async () => {
 			:my-summary="mySummary"
 			:can-handle="caps.can_handle"
 			:selected-ids="selectedIds"
+			:incidents="incidents"
 			@set-scope="setScope"
 			@view-related-alerts="router.push({ path: '/bubusentry/alerts', query: { mine: '1' } })"
 			@batch-ack="batchAck"
@@ -965,6 +970,8 @@ onMounted(async () => {
 	background: var(--ah-surface, #ffffff);
 	margin-right: 0 !important;
 }
+.shortcut-trigger-btn { display: inline-flex; align-items: center; gap: 4px; }
+.kbd-chip { display: inline-flex; align-items: center; justify-content: center; min-width: 16px; height: 16px; padding: 0 4px; border-radius: 4px; border: 1px solid var(--el-border-color); background: var(--el-fill-color-light); font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 11px; font-weight: 600; line-height: 1; }
 @media (max-width: 768px) {
 	.incident-console {
 		padding: var(--ah-space-2, 8px);

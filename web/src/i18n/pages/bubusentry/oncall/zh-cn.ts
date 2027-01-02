@@ -23,6 +23,7 @@ export default {
 			currentOnCallLabel: '当前值班：',
 			noCurrentOnCall: '暂无（请先添加轮值层）',
 			channelTag: '通知渠道：{name}',
+			channelDisabledSuffix: '已停用',
 			btnEditSchedule: '编辑排班',
 			btnAddLayer: '+ 添加轮值层',
 			btnAddOverride: '+ 临时换班',

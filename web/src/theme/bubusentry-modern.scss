@@ -722,6 +722,9 @@ body {
 	}
 	.el-dialog__body {
 		padding: 18px 20px !important;
+		max-height: calc(84vh - 120px) !important;
+		overflow-y: auto;
+		overflow-x: hidden;
 		color: var(--ah-ink);
 	}
 	.el-dialog__footer {

@@ -25,6 +25,7 @@ export default {
 			topologyTag: 'Topology · {graph} ({hops} hops)',
 			topologyAllGraphs: 'Cross-Service',
 			channelTagPrefix: 'Channel: {name}',
+			channelDisabledSuffix: 'Disabled',
 			noChannelTag: 'Incident Only · No Channels',
 			ackSyncTag: 'Ack Sync',
 			resolveSyncTag: 'Resolve Sync',

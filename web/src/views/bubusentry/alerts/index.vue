@@ -741,6 +741,7 @@ onUnmounted(() => {
 			:can-manage-workspace="caps.can_configure"
 			:current-filters="savedFiltersSnapshot"
 			@apply="applySavedViewFilters"
+			@clear="resetFilters"
 		/>
 
 		<AlertFilterBar

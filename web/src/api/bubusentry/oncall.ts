@@ -24,7 +24,7 @@ export interface OnCallScheduleItem {
 	description: string;
 	timezone_name: string;
 	notify_channel_ids?: number[];
-	notify_channels_info?: Array<{ id: number; name: string; channel_type: string }>;
+	notify_channels_info?: Array<{ id: number; name: string; channel_type: string; is_active?: boolean }>;
 	is_active: boolean;
 	layers: OnCallLayerItem[];
 	current_oncall: {

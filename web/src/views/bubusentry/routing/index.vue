@@ -76,6 +76,16 @@ const crossTeamPolicyShortLabel = computed<Record<string, string>>(() => ({
 	merge_notify_both: t('message.bubu.routing.crossTeamShortMergeNotifyBoth'),
 }));
 
+const channelActiveMap = computed<Record<number, boolean>>(() =>
+	Object.fromEntries(channels.value.map((c) => [c.id, Boolean(c.is_active)]))
+);
+
+function isNotifyChannelActive(ch: { id: number; is_active?: boolean }): boolean {
+	if (typeof ch.is_active === 'boolean') return ch.is_active;
+	if (ch.id in channelActiveMap.value) return channelActiveMap.value[ch.id];
+	return true;
+}
+
 function formatRuleTargetSummary(row: RoutingRuleItem): string {
 	if (row.target_type === 'escalation_policy') return row.escalation_policy_name || t('message.bubu.routing.unbound');
 	if (row.target_type === 'schedule') return row.target_schedule_name || t('message.bubu.routing.unbound');
@@ -219,14 +229,15 @@ onMounted(async () => {
 <template>
 	<div class="bubusentry-page">
 		<header class="page-head">
-			<div>
+			<div class="page-head-main">
 				<h2 class="page-title">{{ t('message.bubu.routing.pageTitle') }}</h2>
 				<p class="page-desc">{{ t('message.bubu.routing.pageDesc') }}</p>
 			</div>
-			<div style="display: flex; align-items: center; gap: 10px; flex-wrap: wrap">
+			<div class="page-head-actions">
 				<TableSearchInput
 					v-model="searchQuery"
 					:placeholder="t('message.bubu.routing.searchPlaceholder')"
+					width="196px"
 					@search="fetchRules(true)"
 				/>
 				<el-button @click="simulatorDrawerRef?.open('normalized_event')">
@@ -258,7 +269,7 @@ onMounted(async () => {
 				:row-class-name="() => (canConfigure ? 'dblclick-row' : '')"
 				@row-dblclick="(row: RoutingRuleItem) => canConfigure && ruleDialogRef?.openEdit(row)"
 			>
-				<el-table-column prop="priority" :label="t('message.bubu.routing.colPriority')" width="84" align="center" />
+				<el-table-column prop="priority" :label="t('message.bubu.routing.colPriority')" width="72" align="center" />
 				<el-table-column :label="t('message.bubu.routing.colRuleName')" min-width="180">
 					<template #default="{ row }">
 						<div class="rule-name">
@@ -270,7 +281,7 @@ onMounted(async () => {
 						<div v-if="row.description" class="rule-sub">{{ row.description }}</div>
 					</template>
 				</el-table-column>
-				<el-table-column :label="t('message.bubu.routing.colMatchers')" min-width="200">
+				<el-table-column :label="t('message.bubu.routing.colMatchers')" min-width="165">
 					<template #default="{ row }">
 						<span v-if="row.is_default" class="muted">{{ t('message.bubu.routing.defaultMatcherHint') }}</span>
 						<div v-else class="tag-wrap">
@@ -289,7 +300,7 @@ onMounted(async () => {
 						</div>
 					</template>
 				</el-table-column>
-				<el-table-column :label="t('message.bubu.routing.colGroupBy')" min-width="180">
+				<el-table-column :label="t('message.bubu.routing.colGroupBy')" min-width="135">
 					<template #default="{ row }">
 						<div class="tag-wrap">
 							<el-tag v-for="k in row.group_by_keys" :key="k" size="small" effect="plain">{{ k }}</el-tag>
@@ -327,10 +338,16 @@ onMounted(async () => {
 								v-for="ch in row.notify_channels_info"
 								:key="ch.id"
 								size="small"
-								type="success"
+								:type="isNotifyChannelActive(ch) ? 'success' : 'danger'"
 								effect="plain"
+								:class="{ 'channel-tag-disabled': !isNotifyChannelActive(ch) }"
 							>
-								{{ t('message.bubu.routing.channelTagPrefix', { name: ch.name }) }}
+								<span :class="{ 'channel-name-disabled': !isNotifyChannelActive(ch) }">
+									{{ t('message.bubu.routing.channelTagPrefix', { name: ch.name }) }}
+								</span>
+								<span v-if="!isNotifyChannelActive(ch)" class="channel-disabled-badge">
+									· {{ t('message.bubu.routing.channelDisabledSuffix') }}
+								</span>
 							</el-tag>
 						</div>
 						<div v-else-if="row.effective_channel_count === 0" style="margin-top: 4px">
@@ -346,7 +363,7 @@ onMounted(async () => {
 						</div>
 					</template>
 				</el-table-column>
-				<el-table-column :label="t('message.bubu.routing.colAutoResolve')" width="104" align="center">
+				<el-table-column :label="t('message.bubu.routing.colAutoResolve')" width="96" align="center">
 					<template #default="{ row }">
 						<el-tag size="small" :type="row.auto_resolve_on_alerts_resolved ? 'success' : 'info'">
 							{{
@@ -362,7 +379,7 @@ onMounted(async () => {
 						<el-switch v-model="row.is_active" :disabled="!canConfigure" @click.stop @change="toggleActive(row)" />
 					</template>
 				</el-table-column>
-				<el-table-column v-if="canConfigure" :label="t('message.bubu.routing.colActions')" width="140" fixed="right">
+				<el-table-column v-if="canConfigure" :label="t('message.bubu.routing.colActions')" width="112" fixed="right">
 					<template #default="{ row }">
 						<el-button link type="primary" @click.stop="ruleDialogRef?.openEdit(row)">
 							{{ t('message.bubu.domain.actions.edit') }}
@@ -410,10 +427,37 @@ onMounted(async () => {
 }
 .page-head {
 	display: flex;
-	align-items: flex-start;
+	align-items: center;
 	justify-content: space-between;
-	gap: 12px;
+	gap: 14px;
 	margin-bottom: 14px;
+	flex-wrap: wrap;
+}
+.page-head-main {
+	min-width: 240px;
+	flex: 1;
+}
+.page-head-actions {
+	display: flex;
+	align-items: center;
+	gap: 8px;
+	flex-wrap: nowrap;
+	flex-shrink: 0;
+}
+@media (max-width: 1180px) {
+	.page-head-actions {
+		flex-wrap: wrap;
+	}
+}
+.channel-tag-disabled {
+	border-style: dashed;
+}
+.channel-name-disabled {
+	text-decoration: line-through;
+}
+.channel-disabled-badge {
+	margin-left: 3px;
+	font-weight: 600;
 }
 .page-title {
 	margin: 0;

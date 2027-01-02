@@ -25,6 +25,7 @@ export default {
 			topologyTag: '拓扑关联 · {graph}（{hops} 跳）',
 			topologyAllGraphs: '全空间跨业务',
 			channelTagPrefix: '渠道：{name}',
+			channelDisabledSuffix: '已停用',
 			noChannelTag: '仅建单 · 未绑渠道',
 			ackSyncTag: '认领回群',
 			resolveSyncTag: '恢复回群',

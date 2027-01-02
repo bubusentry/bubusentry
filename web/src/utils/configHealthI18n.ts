@@ -57,6 +57,31 @@ export function configHealthSeverityLabel(t: TranslateFn, severity: string): str
 		: t('message.bubu.configHealth.severityWarning');
 }
 
+export function configHealthProviderLabel(t: TranslateFn, provider: string, fallbackLabel?: string): string {
+	const keyMap: Record<string, string> = {
+		feishu: 'message.bubu.configHealth.providerFeishu',
+		wecom: 'message.bubu.configHealth.providerWecom',
+		dingtalk: 'message.bubu.configHealth.providerDingtalk',
+		slack: 'message.bubu.configHealth.providerSlack',
+	};
+	const k = keyMap[String(provider || '').toLowerCase()];
+	if (k) return t(k);
+	return fallbackLabel || provider || '';
+}
+
+export function configHealthCheckLabel(t: TranslateFn, checkKey: string): string {
+	const keyMap: Record<string, string> = {
+		routing: 'message.bubu.configHealth.checkRouting',
+		escalation: 'message.bubu.configHealth.checkEscalation',
+		oncall: 'message.bubu.configHealth.checkOncall',
+		identity: 'message.bubu.configHealth.checkIdentity',
+		gateway: 'message.bubu.configHealth.checkGateway',
+		integration: 'message.bubu.configHealth.checkIntegration',
+	};
+	const k = keyMap[checkKey];
+	return k ? t(k) : checkKey;
+}
+
 export function configHealthGatewayStatusLabel(t: TranslateFn, status: string): string {
 	switch (status) {
 		case 'heartbeat_timeout':
@@ -147,7 +172,7 @@ export function formatConfigHealthIssue(t: TranslateFn, issue: ConfigHealthIssue
 				name,
 				total: d.total_target_users ?? 0,
 				missing: d.missing_count ?? 0,
-				provider: d.provider || '',
+				provider: configHealthProviderLabel(t, String(d.provider || ''), String(d.provider_label || '')),
 				users: joinList(d.missing_users),
 			});
 		case 'gateway_offline':

@@ -1,15 +1,27 @@
 <script setup lang="ts">
+import { computed } from 'vue';
 import { useI18n } from 'vue-i18n';
-import type { IncidentMySummary } from '/@/api/bubusentry/incident';
+import type { IncidentItem, IncidentMySummary } from '/@/api/bubusentry/incident';
 
 export type IncidentScope = 'mine' | 'my_teams' | 'unclaimed' | 'all';
 
-defineProps<{
+const props = defineProps<{
 	scope: IncidentScope;
 	mySummary: IncidentMySummary;
 	canHandle: boolean;
 	selectedIds: number[];
+	incidents?: IncidentItem[];
 }>();
+
+const selectedItems = computed(() => {
+	if (!props.incidents?.length || !props.selectedIds.length) return [];
+	const idSet = new Set(props.selectedIds);
+	return props.incidents.filter((item) => idSet.has(item.id));
+});
+
+const allSelectedResolved = computed(
+	() => selectedItems.value.length > 0 && selectedItems.value.every((item) => item.status === 'resolved')
+);
 
 const emit = defineEmits<{
 	(e: 'set-scope', next: IncidentScope): void;
@@ -84,18 +96,50 @@ const { t } = useI18n();
 		<div v-if="canHandle && selectedIds.length > 0" class="batch-strip">
 			<span>{{ t('message.bubu.incidents.batch.selectedCount', { count: selectedIds.length }) }}</span>
 			<div class="batch-actions">
-				<el-button size="small" type="warning" @click="emit('batch-ack')">
-					{{ t('message.bubu.incidents.batch.ack') }}
-				</el-button>
-				<el-button size="small" @click="emit('batch-snooze')">
-					{{ t('message.bubu.workbench.batch.snoozeBtn') }}
-				</el-button>
-				<el-button size="small" @click="emit('batch-reassign')">
-					{{ t('message.bubu.workbench.batch.reassignBtn') }}
-				</el-button>
-				<el-button size="small" type="success" @click="emit('batch-resolve')">
-					{{ t('message.bubu.incidents.batch.resolve') }}
-				</el-button>
+				<el-tooltip
+					:disabled="!allSelectedResolved"
+					:content="t('message.bubu.workbench.batch.allSelectedResolvedTip')"
+					placement="top"
+				>
+					<span class="batch-btn-wrap">
+						<el-button size="small" type="warning" :disabled="allSelectedResolved" @click="emit('batch-ack')">
+							{{ t('message.bubu.incidents.batch.ack') }}
+						</el-button>
+					</span>
+				</el-tooltip>
+				<el-tooltip
+					:disabled="!allSelectedResolved"
+					:content="t('message.bubu.workbench.batch.allSelectedResolvedTip')"
+					placement="top"
+				>
+					<span class="batch-btn-wrap">
+						<el-button size="small" :disabled="allSelectedResolved" @click="emit('batch-snooze')">
+							{{ t('message.bubu.workbench.batch.snoozeBtn') }}
+						</el-button>
+					</span>
+				</el-tooltip>
+				<el-tooltip
+					:disabled="!allSelectedResolved"
+					:content="t('message.bubu.workbench.batch.allSelectedResolvedTip')"
+					placement="top"
+				>
+					<span class="batch-btn-wrap">
+						<el-button size="small" :disabled="allSelectedResolved" @click="emit('batch-reassign')">
+							{{ t('message.bubu.workbench.batch.reassignBtn') }}
+						</el-button>
+					</span>
+				</el-tooltip>
+				<el-tooltip
+					:disabled="!allSelectedResolved"
+					:content="t('message.bubu.workbench.batch.allSelectedResolvedTip')"
+					placement="top"
+				>
+					<span class="batch-btn-wrap">
+						<el-button size="small" type="success" :disabled="allSelectedResolved" @click="emit('batch-resolve')">
+							{{ t('message.bubu.incidents.batch.resolve') }}
+						</el-button>
+					</span>
+				</el-tooltip>
 				<el-button v-if="selectedIds.length >= 2" size="small" type="primary" plain @click="emit('batch-merge')">
 					{{ t('message.bubu.incidents.batch.merge') }}
 				</el-button>
@@ -123,6 +167,15 @@ const { t } = useI18n();
 	padding: 8px 14px;
 	font-size: 13px;
 	color: var(--ah-ink-strong, #1e3a8a);
+}
+.batch-actions {
+	display: inline-flex;
+	align-items: center;
+	gap: 8px;
+	flex-wrap: wrap;
+}
+.batch-btn-wrap {
+	display: inline-flex;
 }
 .scope-bar {
 	display: flex;

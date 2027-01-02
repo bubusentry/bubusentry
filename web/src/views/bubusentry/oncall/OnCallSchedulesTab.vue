@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ref, watch } from 'vue';
+import { computed, ref, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
 import { ElMessage, ElMessageBox } from 'element-plus';
 import {
@@ -42,6 +42,16 @@ const emit = defineEmits<{
 }>();
 
 const { t } = useI18n();
+
+const channelActiveMap = computed<Record<number, boolean>>(() =>
+	Object.fromEntries((props.channels || []).map((c) => [c.id, Boolean(c.is_active)]))
+);
+
+function isNotifyChannelActive(ch: { id: number; is_active?: boolean }): boolean {
+	if (typeof ch.is_active === 'boolean') return ch.is_active;
+	if (ch.id in channelActiveMap.value) return channelActiveMap.value[ch.id];
+	return true;
+}
 
 const overrides = ref<any[]>([]);
 const loadedOverridesScheduleId = ref<number | null>(null);
@@ -342,10 +352,16 @@ defineExpose({
 									v-for="ch in selectedSchedule.notify_channels_info || []"
 									:key="ch.id"
 									size="small"
-									type="success"
+									:type="isNotifyChannelActive(ch) ? 'success' : 'danger'"
 									effect="plain"
+									:class="{ 'channel-tag-disabled': !isNotifyChannelActive(ch) }"
 								>
-									{{ t('message.bubu.oncall.channelTag', { name: ch.name }) }}
+									<span :class="{ 'channel-name-disabled': !isNotifyChannelActive(ch) }">
+										{{ t('message.bubu.oncall.channelTag', { name: ch.name }) }}
+									</span>
+									<span v-if="!isNotifyChannelActive(ch)" class="channel-disabled-badge">
+										· {{ t('message.bubu.oncall.channelDisabledSuffix') }}
+									</span>
 								</el-tag>
 							</div>
 						</div>
@@ -618,5 +634,15 @@ defineExpose({
 	font-weight: 700;
 	opacity: 0.85;
 	margin-left: 2px;
+}
+.channel-tag-disabled {
+	border-style: dashed;
+}
+.channel-name-disabled {
+	text-decoration: line-through;
+}
+.channel-disabled-badge {
+	margin-left: 3px;
+	font-weight: 600;
 }
 </style>

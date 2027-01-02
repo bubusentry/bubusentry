@@ -92,6 +92,7 @@ class OnCallScheduleViewSet(WorkspaceScopedMixin, viewsets.ModelViewSet):
                     "id": c.id,
                     "name": c.name,
                     "channel_type": c.channel_type,
+                    "is_active": bool(c.is_active),
                 }
 
         ctx.update(

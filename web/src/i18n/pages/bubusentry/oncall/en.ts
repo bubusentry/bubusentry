@@ -23,6 +23,7 @@ export default {
 			currentOnCallLabel: 'Currently On-Call: ',
 			noCurrentOnCall: 'None (add a rotation layer first)',
 			channelTag: 'Channel: {name}',
+			channelDisabledSuffix: 'Disabled',
 			btnEditSchedule: 'Edit Schedule',
 			btnAddLayer: '+ Add Layer',
 			btnAddOverride: '+ Add Override',

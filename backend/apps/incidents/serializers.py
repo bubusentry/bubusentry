@@ -146,7 +146,7 @@ class RoutingRuleSerializer(serializers.ModelSerializer):
         if not cids:
             return []
         cmap = {
-            c.id: {"id": c.id, "name": c.name, "channel_type": c.channel_type}
+            c.id: {"id": c.id, "name": c.name, "channel_type": c.channel_type, "is_active": bool(c.is_active)}
             for c in NotificationChannel.objects.filter(workspace_id=obj.workspace_id, id__in=cids)
         }
         return [cmap[cid] for cid in cids if cid in cmap]
