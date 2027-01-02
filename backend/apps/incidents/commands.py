@@ -137,6 +137,8 @@ def reassign_incident(
     assignee=None,
     team: Team | None = None,
     comment: str = "",
+    *,
+    skip_if_resolved: bool = False,
 ) -> Incident:
     svc = _svc()
     actor_label = _actor_name(actor)
@@ -144,6 +146,10 @@ def reassign_incident(
         locked = Incident.objects.select_for_update().filter(pk=incident.pk).first()
         if locked is None:
             return incident
+        if skip_if_resolved and locked.status == IncidentStatus.RESOLVED:
+            incident.status = locked.status
+            incident.resolved_at = locked.resolved_at
+            return locked
         updates = ["updated_at"]
         parts = []
         changed = False
@@ -639,19 +645,30 @@ def reopen_incident(incident: Incident, actor=None, comment: str = "") -> Incide
     return locked
 
 
-def batch_execute_incident_action(
+def batch_execute_incident_action_detailed(
     incidents: list[Incident],
     *,
     actor,
     action: str,
     comment: str = "",
     sync_close_alerts: bool = True,
-) -> list[int]:
-    """Execute batch ack/resolve through the single authoritative Incident commands."""
+    minutes: int = 120,
+    assignee=None,
+    team: Team | None = None,
+) -> dict:
+    """
+    Execute batch ack / resolve / snooze / reassign through the single authoritative Incident commands.
+    For snooze & reassign, already-resolved incidents are skipped cleanly with explicit reasons instead
+    of failing the whole batch (S20-03).
+    """
     processed_ids: list[int] = []
+    skipped_ids: list[int] = []
+    skipped_reasons: dict[str, str] = {}
+
     for inc in incidents:
         if action == "ack":
             ack_incident(inc, actor=actor, comment=comment)
+            processed_ids.append(inc.id)
         elif action == "resolve":
             resolve_incident(
                 inc,
@@ -659,10 +676,67 @@ def batch_execute_incident_action(
                 comment=comment,
                 sync_close_alerts=sync_close_alerts,
             )
+            processed_ids.append(inc.id)
+        elif action == "snooze":
+            if inc.status == IncidentStatus.RESOLVED:
+                skipped_ids.append(inc.id)
+                skipped_reasons[str(inc.id)] = "already_resolved"
+                continue
+            updated = snooze_incident(inc, actor=actor, minutes=minutes, comment=comment)
+            if updated.status == IncidentStatus.RESOLVED:
+                skipped_ids.append(inc.id)
+                skipped_reasons[str(inc.id)] = "already_resolved"
+                continue
+            processed_ids.append(inc.id)
+        elif action == "reassign":
+            if inc.status == IncidentStatus.RESOLVED:
+                skipped_ids.append(inc.id)
+                skipped_reasons[str(inc.id)] = "already_resolved"
+                continue
+            updated = reassign_incident(
+                inc, actor=actor, assignee=assignee, team=team, comment=comment, skip_if_resolved=True
+            )
+            if updated.status == IncidentStatus.RESOLVED:
+                skipped_ids.append(inc.id)
+                skipped_reasons[str(inc.id)] = "already_resolved"
+                continue
+            processed_ids.append(inc.id)
         else:
             raise ValueError(f"Unsupported batch incident action: {action}")
-        processed_ids.append(inc.id)
-    return processed_ids
+
+    return {
+        "processed_count": len(processed_ids),
+        "incident_ids": processed_ids,
+        "processed_ids": processed_ids,
+        "skipped_count": len(skipped_ids),
+        "skipped_ids": skipped_ids,
+        "skipped_reasons": skipped_reasons,
+    }
+
+
+def batch_execute_incident_action(
+    incidents: list[Incident],
+    *,
+    actor,
+    action: str,
+    comment: str = "",
+    sync_close_alerts: bool = True,
+    minutes: int = 120,
+    assignee=None,
+    team: Team | None = None,
+) -> list[int]:
+    """Execute batch ack/resolve/snooze/reassign through the single authoritative Incident commands."""
+    res = batch_execute_incident_action_detailed(
+        incidents,
+        actor=actor,
+        action=action,
+        comment=comment,
+        sync_close_alerts=sync_close_alerts,
+        minutes=minutes,
+        assignee=assignee,
+        team=team,
+    )
+    return res["processed_ids"]
 
 
 def edit_incident_timeline(

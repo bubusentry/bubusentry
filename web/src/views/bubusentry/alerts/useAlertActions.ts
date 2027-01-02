@@ -13,12 +13,31 @@ import { incidentApi, type IncidentItem } from '/@/api/bubusentry/incident';
 import type { AlertHandleActionCode, WorkspaceAlertCapabilities } from '/@/api/bubusentry/workspace';
 import { highestSeverityOf } from './useAlertFormatters';
 
+export function resolveAlertShortcutTargetIds(opts: {
+	canHandle: boolean;
+	detailDrawerVisible: boolean;
+	selectedAlert: { id: number; handling_status?: string | null } | null;
+	checkedAlertIds: number[];
+	alerts: Array<{ id: number; handling_status?: string | null }>;
+}): number[] {
+	if (!opts.canHandle) return [];
+	if (opts.detailDrawerVisible && opts.selectedAlert) {
+		return opts.selectedAlert.handling_status !== 'closed' ? [opts.selectedAlert.id] : [];
+	}
+	if (!opts.detailDrawerVisible && opts.checkedAlertIds.length > 0) {
+		const statusById = new Map(opts.alerts.map((a) => [a.id, a.handling_status]));
+		return Array.from(new Set(opts.checkedAlertIds)).filter((id) => statusById.get(id) !== 'closed');
+	}
+	return [];
+}
+
 export function useAlertActions(deps: {
 	t: (key: string, params?: Record<string, any>) => string;
 	router: Router;
 	caps: ComputedRef<WorkspaceAlertCapabilities>;
 	alerts: Ref<AlertItem[]>;
 	selectedAlert: Ref<AlertItem | null>;
+	detailDrawerVisible: Ref<boolean>;
 	checkedAlertIds: Ref<number[]>;
 	actionLogs: Ref<AlertActionLogItem[]>;
 	selectedLabels: Ref<string[]>;
@@ -43,6 +62,7 @@ export function useAlertActions(deps: {
 		caps,
 		alerts,
 		selectedAlert,
+		detailDrawerVisible,
 		checkedAlertIds,
 		actionLogs,
 		selectedLabels,
@@ -548,7 +568,20 @@ export function useAlertActions(deps: {
 		}
 	}
 
+	function triggerAlertShortcutAction(action: 'process' | 'close') {
+		const targetIds = resolveAlertShortcutTargetIds({
+			canHandle: caps.value.can_handle,
+			detailDrawerVisible: detailDrawerVisible.value,
+			selectedAlert: selectedAlert.value,
+			checkedAlertIds: checkedAlertIds.value,
+			alerts: alerts.value,
+		});
+		if (targetIds.length === 0) return;
+		openHandleDialog(action, targetIds);
+	}
+
 	return {
+		triggerAlertShortcutAction,
 		handleDialogVisible,
 		handleSubmitting,
 		handleTargetIds,

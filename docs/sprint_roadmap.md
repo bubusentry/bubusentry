@@ -479,10 +479,10 @@
 - **S20-02 · 配置健康体检（Configuration Health Check）✅ 已完成**
   - 新增只读空间配置体检引擎（`GET /api/v1/pipeline/config-health/`，`VIEWER+` 只读可见、零数据库迁移、O(1) 批量查询零 N+1、零凭证与外部 ID 泄露）与公共排班空窗扫描器 `find_schedule_coverage_gaps`（复用至 S21-01）：覆盖路由死链、升级策略完整性、排班未来 7 天覆盖空窗与停用人员、插件驱动 IM 外部身份绑定缺失、插件驱动长连接网关离线（自动识别 Slack HTTP-only 模式免误报）及已启用接入源近 24 小时真实解析失败（绝不误报安静 0 事件源）共 6 项确定性检查。
   - 前端新增首页折叠提示卡 `HomeConfigHealthCard.vue`（零问题时仅在顶栏显示绿色健康徽标，零首屏高度占用）与复用域横幅 `<ConfigHealthBanner />`（挂载于路由、值班、通知、接入 4 个配置页，零问题自动隐藏，KeepAlive 切回自动复检，仅 `ADMIN+` 显示一键跳转配置入口）；严守 `AGENTS.md` 规范 3/4，仅诊断并解释原因，绝不擅自自动改派、补建策略或修改用户配置。
-- **S20-03 · 响应台极速处置（批量暂缓/转派 + 键盘快捷键 + 已保存筛选视图）**
-  - 故障台 `IncidentScopeBar.vue` 补齐风暴期高频「批量暂缓（Snooze）」与「批量转派（Reassign）」，后端统一复用 `apps/incidents/commands.py` 领域服务，完整保留权限校验、审计时间线、作战室成员联动与跨入口原地刷卡。
-  - 告警台与故障台补齐高频键盘快捷键（`/` 聚焦搜索、`a` 认领、`r` 解决、`s` 暂缓、`?` 快捷键速查浮层；输入框/编辑器/弹窗聚焦时自动静默防误触）。
-  - 新增告警台/故障台**已保存筛选视图（Saved Views）**（单张极简兼容表，PG15 + MySQL8 + SQLite 兼容）：支持个人视图（`MEMBER+`）与空间共享视图（`ADMIN+`）全量 CRUD、双击编辑与严格 `workspace_id` 多租户隔离。
+- **S20-03 · 响应台极速处置（批量暂缓/转派 + 键盘快捷键 + 已保存筛选视图）✅ 已完成**
+  - 故障台 [IncidentScopeBar.vue](../web/src/views/bubusentry/incidents/IncidentScopeBar.vue) 与 [IncidentActionDialogs.vue](../web/src/views/bubusentry/incidents/IncidentActionDialogs.vue) 补齐风暴期高频「批量暂缓（Snooze）」与「批量转派（Reassign）」，后端统一复用 `apps/incidents/commands.py` 领域服务（严格复核 `MEMBER+` 归属与跨空间边界、并发行锁跳过已解决单并明确返回 `processed_ids / skipped_ids / skipped_reasons`），完整保留审计时间线、作战室成员联动与跨入口原地刷卡。
+  - 告警台与故障台复用 `useWorkbenchShortcuts.ts` 与 `<ShortcutHelpDialog />` 补齐高频键盘快捷键（`/` 聚焦搜索、`a` 认领/处理中、`r` 解决/关闭、`s` 暂缓、`?` 快捷键速查浮层；输入框/编辑器/弹窗/IME/修饰键聚焦及 `<keep-alive>` 切出时自动静默防误触，处置类按键严格要求已打开抽屉或已选中条目）。
+  - 新增告警台/故障台**已保存筛选视图（Saved Views）**（单张极简兼容表 `saved_filter_views`，通过非空 `scope_owner_key` 保证 PG15 + MySQL8 + SQLite 唯一约束完全一致）：支持个人私有视图（`VIEWER+` 仅本人可见可改）与空间共享视图（`ADMIN+` 维护、`VIEWER+` 只读复用）全量 CRUD、双击快速编辑、置顶排序、白名单筛选校验与严格 `workspace_id` 多租户隔离。
 - **S20-04 · 从噪音直达治理闭环 + 静默页模块化收尾**
   - 在实时告警抽屉与「治理分析 → Top 噪音源」提供一键带当前标签预填拉起「新建静默 / 抑制 / 丢弃 / 路由规则」弹窗（仅预填匹配条件，仍由用户确认保存，零静默落库）。
   - 按「先拆后堆」原则模块化拆解存量单文件 `web/src/views/bubusentry/silences/index.vue`（瘦壳 + 独立列表/弹窗/维护窗口预览子组件，补齐双语词条与竞态锁，零数据库迁移）。

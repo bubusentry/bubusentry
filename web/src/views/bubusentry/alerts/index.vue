@@ -13,6 +13,9 @@ import {
 import { integrationApi } from '/@/api/bubusentry/integration';
 import FocusDetailDrawer from '/@/components/bubusentry/FocusDetailDrawer.vue';
 import PipelineSimulatorDrawer from '/@/components/bubusentry/PipelineSimulatorDrawer.vue';
+import SavedViewsBar from '/@/components/bubusentry/SavedViewsBar.vue';
+import ShortcutHelpDialog from '/@/components/bubusentry/ShortcutHelpDialog.vue';
+import { useWorkbenchShortcuts } from '/@/composables/useWorkbenchShortcuts';
 import AlertActionDialogs from './AlertActionDialogs.vue';
 import AlertDetailBody from './AlertDetailBody.vue';
 import AlertFacetsSidebar from './AlertFacetsSidebar.vue';
@@ -21,7 +24,7 @@ import AlertStreamPane from './AlertStreamPane.vue';
 import AlertTopBar from './AlertTopBar.vue';
 import { useAlertActions } from './useAlertActions';
 import { useAlertFilters } from './useAlertFilters';
-import { buildAlertGroups, useAlertFormatters } from './useAlertFormatters';
+import { buildAlertGroups, extractAvailableGroupKeys, useAlertFormatters } from './useAlertFormatters';
 import { playAlertChime, useAlertStream, type AlertStreamEvent } from '/@/composables/useAlertStream';
 import { useWorkspaceStore } from '/@/stores/workspace';
 import type { AlertHandleActionCode } from '/@/api/bubusentry/workspace';
@@ -34,6 +37,8 @@ const workspaceStore = useWorkspaceStore();
 const caps = computed(() => workspaceStore.activeCapabilities);
 const severityMeta: Record<string, { color: string; bg: string }> = SEVERITY_META;
 const simulatorDrawerRef = ref<InstanceType<typeof PipelineSimulatorDrawer> | null>(null);
+const filterBarRef = ref<InstanceType<typeof AlertFilterBar> | null>(null);
+const shortcutHelpVisible = ref(false);
 
 function isCommentRequired(action: AlertHandleActionCode): boolean {
 	return caps.value.required_comment_actions.includes(action);
@@ -114,6 +119,9 @@ function applyFilters() {
 }
 
 const {
+	activeSavedViewId,
+	savedFiltersSnapshot,
+	applySavedViewFilters,
 	searchText,
 	hostFilter,
 	selectedSeverities,
@@ -158,14 +166,7 @@ const checkedAlerts = computed(() => alerts.value.filter((a) => checkedAlertIds.
 const hasCheckedClosedAlerts = computed(() => checkedAlerts.value.some((a) => a.handling_status === 'closed'));
 const hasCheckedOpenAlerts = computed(() => checkedAlerts.value.some((a) => a.handling_status !== 'closed'));
 
-const availableGroupKeys = computed(() => {
-	const set = new Set<string>();
-	for (const f of facets.value) if (f.label_key) set.add(f.label_key);
-	for (const a of alerts.value) {
-		for (const k of Object.keys(a.labels_json || {})) if (k) set.add(k);
-	}
-	return Array.from(set).sort();
-});
+const availableGroupKeys = computed(() => extractAvailableGroupKeys(facets.value, alerts.value));
 
 const groupedAlerts = computed(() => buildAlertGroups(alerts.value, groupByKey.value, t));
 const allVisibleChecked = computed(
@@ -514,12 +515,14 @@ const {
 	openAttachIncidentDialog,
 	submitAttachToIncident,
 	handleFacetMenuCommand,
+	triggerAlertShortcutAction,
 } = useAlertActions({
 	t,
 	router,
 	caps,
 	alerts,
 	selectedAlert,
+	detailDrawerVisible,
 	checkedAlertIds,
 	actionLogs,
 	selectedLabels,
@@ -680,10 +683,19 @@ onActivated(async () => {
 watch(
 	() => workspaceStore.activeWorkspaceId,
 	(wsId) => {
+		activeSavedViewId.value = null;
 		selectedIntegrationIds.value = [];
 		bootstrapWorkspace(wsId ?? null);
 	}
 );
+
+useWorkbenchShortcuts({
+	onFocusSearch: () => filterBarRef.value?.focusSearch?.(),
+	onToggleHelp: () => (shortcutHelpVisible.value = !shortcutHelpVisible.value),
+	isHelpOpen: () => shortcutHelpVisible.value,
+	onAck: () => triggerAlertShortcutAction('process'),
+	onResolve: () => triggerAlertShortcutAction('close'),
+});
 
 onMounted(async () => {
 	initFiltersFromMountQuery();
@@ -724,9 +736,19 @@ onUnmounted(() => {
 			@toggle-closed="applyFilters()"
 			@batch-close="confirmBatchClose"
 			@refresh="applyFilters()"
+			@open-shortcuts="shortcutHelpVisible = true"
+		/>
+
+		<SavedViewsBar
+			v-model:active-view-id="activeSavedViewId"
+			page-type="alerts"
+			:can-manage-workspace="caps.can_configure"
+			:current-filters="savedFiltersSnapshot"
+			@apply="applySavedViewFilters"
 		/>
 
 		<AlertFilterBar
+			ref="filterBarRef"
 			v-model:search-text="searchText"
 			v-model:host-filter="hostFilter"
 			v-model:selected-integration-ids="selectedIntegrationIds"
@@ -910,6 +932,7 @@ onUnmounted(() => {
 		/>
 
 		<PipelineSimulatorDrawer ref="simulatorDrawerRef" />
+		<ShortcutHelpDialog v-model="shortcutHelpVisible" mode="alerts" />
 	</div>
 </template>
 

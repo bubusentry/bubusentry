@@ -1,4 +1,4 @@
-import { computed, ref, type Ref } from 'vue';
+import { computed, ref, watch, type Ref } from 'vue';
 import type { RouteLocationNormalizedLoaded, Router } from 'vue-router';
 import type { AlertItem } from '/@/api/bubusentry/alert';
 import type { IntegrationItem } from '/@/api/bubusentry/integration';
@@ -218,6 +218,7 @@ export function useAlertFilters(deps: {
 	}
 
 	function resetFilters() {
+		activeSavedViewId.value = null;
 		searchText.value = '';
 		hostFilter.value = '';
 		selectedSeverities.value = [];
@@ -321,7 +322,84 @@ export function useAlertFilters(deps: {
 		}
 	}
 
+	const activeSavedViewId = ref<number | null>(null);
+	let applyingSavedView = false;
+
+	const savedFiltersSnapshot = computed(() => {
+		const snap: Record<string, any> = {
+			search: searchText.value.trim(),
+			host: hostFilter.value.trim(),
+			severities: [...selectedSeverities.value],
+			statuses: [...selectedStatuses.value],
+			handling_statuses: [...selectedHandlingStatuses.value],
+			integration_ids: [...selectedIntegrationIds.value],
+			labels: [...selectedLabels.value],
+			show_silenced: showSilenced.value,
+			only_flapping: onlyFlapping.value,
+			show_closed: showClosed.value,
+			only_mine: onlyMine.value,
+			time_field: timeField.value,
+		};
+		if (timeRange.value && timeRange.value.length === 2) {
+			snap.starts_from = timeRange.value[0].toISOString();
+			snap.ends_at = timeRange.value[1].toISOString();
+		}
+		return snap;
+	});
+
+	watch(
+		savedFiltersSnapshot,
+		() => {
+			checkedAlertIds.value = [];
+			if (!applyingSavedView && activeSavedViewId.value !== null) {
+				activeSavedViewId.value = null;
+			}
+		},
+		{ flush: 'sync' }
+	);
+
+	function applySavedViewFilters(raw: Record<string, any>) {
+		applyingSavedView = true;
+		try {
+			focusedAlertId.value = null;
+			focusedIncidentId.value = null;
+			focusedIncidentNo.value = '';
+			silencedRuleId.value = null;
+			silencedRuleName.value = '';
+			const rawStart = typeof raw.starts_from === 'string' ? raw.starts_from.trim() : '';
+			const rawEnd = typeof raw.ends_at === 'string' ? raw.ends_at.trim() : '';
+			if (rawStart && rawEnd) {
+				const d1 = new Date(rawStart);
+				const d2 = new Date(rawEnd);
+				timeRange.value = !Number.isNaN(d1.getTime()) && !Number.isNaN(d2.getTime()) && d1 <= d2 ? [d1, d2] : null;
+			} else {
+				timeRange.value = null;
+			}
+			searchText.value = typeof raw.search === 'string' ? raw.search : '';
+			hostFilter.value = typeof raw.host === 'string' ? raw.host : '';
+			selectedSeverities.value = Array.isArray(raw.severities) ? [...raw.severities] : [];
+			selectedStatuses.value = Array.isArray(raw.statuses) ? [...raw.statuses] : [];
+			selectedHandlingStatuses.value = Array.isArray(raw.handling_statuses) ? [...raw.handling_statuses] : [];
+			selectedIntegrationIds.value = Array.isArray(raw.integration_ids)
+				? raw.integration_ids.map((n: any) => Number(n)).filter((n: number) => Number.isFinite(n) && n > 0)
+				: [];
+			selectedLabels.value = Array.isArray(raw.labels) ? [...raw.labels] : [];
+			showSilenced.value = Boolean(raw.show_silenced);
+			onlyFlapping.value = Boolean(raw.only_flapping);
+			showClosed.value = Boolean(raw.show_closed);
+			onlyMine.value = Boolean(raw.only_mine);
+			timeField.value = raw.time_field === 'first_fired_at' ? 'first_fired_at' : 'last_fired_at';
+			checkedAlertIds.value = [];
+		} finally {
+			applyingSavedView = false;
+		}
+		applyFilters();
+	}
+
 	return {
+		activeSavedViewId,
+		savedFiltersSnapshot,
+		applySavedViewFilters,
 		searchText,
 		hostFilter,
 		selectedSeverities,

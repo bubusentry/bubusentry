@@ -25,6 +25,7 @@ const emit = defineEmits<{
 	(e: 'toggle-closed'): void;
 	(e: 'batch-close'): void;
 	(e: 'refresh'): void;
+	(e: 'open-shortcuts'): void;
 }>();
 
 const { t } = useI18n();
@@ -96,6 +97,9 @@ const { t } = useI18n();
 			<el-button size="small" @click="emit('refresh')">
 				{{ t('message.bubu.domain.actions.refresh') }}
 			</el-button>
+			<el-tooltip :content="t('message.bubu.workbench.shortcuts.entryTooltip')" placement="bottom">
+				<el-button size="small" plain @click="emit('open-shortcuts')">?</el-button>
+			</el-tooltip>
 		</div>
 	</header>
 </template>

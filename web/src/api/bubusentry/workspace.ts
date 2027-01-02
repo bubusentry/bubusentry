@@ -403,3 +403,52 @@ export const workspaceApi = {
 		return bubuClient.put(`/api/v1/workspaces/${workspaceId}/rbac-grants/`, { grants });
 	},
 };
+
+export type SavedViewPageType = 'alerts' | 'incidents';
+export type SavedViewScope = 'personal' | 'workspace';
+
+export interface SavedFilterViewItem {
+	id: number;
+	workspace: number;
+	page_type: SavedViewPageType;
+	scope: SavedViewScope;
+	owner: number | null;
+	owner_name: string;
+	name: string;
+	filters_json: Record<string, any>;
+	is_pinned: boolean;
+	can_edit: boolean;
+	created_at: string;
+	updated_at: string;
+}
+
+export const savedViewApi = {
+	list(pageType: SavedViewPageType): Promise<SavedFilterViewItem[]> {
+		return bubuClient.get('/api/v1/workspaces/saved-views/', {
+			params: { page_type: pageType },
+		});
+	},
+	create(data: {
+		page_type: SavedViewPageType;
+		scope: SavedViewScope;
+		name: string;
+		filters_json: Record<string, any>;
+		is_pinned?: boolean;
+	}): Promise<SavedFilterViewItem> {
+		return bubuClient.post('/api/v1/workspaces/saved-views/', data);
+	},
+	update(
+		id: number,
+		data: Partial<{
+			scope: SavedViewScope;
+			name: string;
+			filters_json: Record<string, any>;
+			is_pinned: boolean;
+		}>
+	): Promise<SavedFilterViewItem> {
+		return bubuClient.patch(`/api/v1/workspaces/saved-views/${id}/`, data);
+	},
+	remove(id: number): Promise<void> {
+		return bubuClient.delete(`/api/v1/workspaces/saved-views/${id}/`);
+	},
+};

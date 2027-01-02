@@ -243,10 +243,20 @@ export const incidentApi = {
 	},
 	batchAction(data: {
 		incident_ids: number[];
-		action: 'ack' | 'resolve';
+		action: 'ack' | 'resolve' | 'snooze' | 'reassign';
 		comment?: string;
 		sync_close_alerts?: boolean;
-	}) {
+		minutes?: number;
+		assignee_id?: number | null;
+		team_id?: number | null;
+	}): Promise<{
+		processed_count: number;
+		incident_ids: number[];
+		processed_ids: number[];
+		skipped_count: number;
+		skipped_ids: number[];
+		skipped_reasons: Record<string, string>;
+	}> {
 		return bubuClient.post('/api/v1/incidents/batch-action/', data);
 	},
 };

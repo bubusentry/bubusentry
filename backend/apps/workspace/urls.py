@@ -1,6 +1,7 @@
 from django.urls import include, path
 from rest_framework.routers import DefaultRouter
 
+from .saved_views import SavedFilterViewSet
 from .views import (
     TeamMemberViewSet,
     TeamViewSet,
@@ -27,7 +28,14 @@ team_member_detail = TeamMemberViewSet.as_view(
     {"get": "retrieve", "put": "update", "patch": "partial_update", "delete": "destroy"}
 )
 
+saved_view_list = SavedFilterViewSet.as_view({"get": "list", "post": "create"})
+saved_view_detail = SavedFilterViewSet.as_view(
+    {"get": "retrieve", "put": "update", "patch": "partial_update", "delete": "destroy"}
+)
+
 urlpatterns = [
+    path("saved-views/", saved_view_list, name="saved-filter-view-list"),
+    path("saved-views/<int:pk>/", saved_view_detail, name="saved-filter-view-detail"),
     path("<int:workspace_id>/members/", member_list, name="workspace-member-list"),
     path("<int:workspace_id>/members/batch-import/", member_batch_import, name="workspace-member-batch-import"),
     path("<int:workspace_id>/members/<int:pk>/", member_detail, name="workspace-member-detail"),

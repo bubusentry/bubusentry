@@ -291,6 +291,25 @@ class IncidentAckSerializer(serializers.Serializer):
     comment = serializers.CharField(required=False, allow_blank=True, default="", max_length=2000)
 
 
+def _validate_reassign_targets(serializer, attrs: dict) -> None:
+    """Shared strict validation for single & batch incident reassignment targets (Rule 7)."""
+    if not attrs.get("assignee") and not attrs.get("team"):
+        raise serializers.ValidationError("必须指定新的负责人 (assignee_id) 或团队 (team_id)。")
+    validate_workspace_fk_fields(serializer, attrs, {"team": "负责团队"})
+    assignee = attrs.get("assignee")
+    ws_id = serializer.context.get("workspace_id")
+    if assignee is not None and ws_id is not None:
+        from apps.workspace.models import WorkspaceRole
+        from apps.workspace.permissions import has_workspace_role
+
+        if not getattr(assignee, "is_active", False) or not has_workspace_role(
+            assignee, int(ws_id), WorkspaceRole.MEMBER
+        ):
+            raise serializers.ValidationError(
+                {"assignee_id": "目标负责人必须已启用且在当前协作空间具备 MEMBER 及以上处置权限。"}
+            )
+
+
 class IncidentReassignSerializer(serializers.Serializer):
     assignee_id = serializers.PrimaryKeyRelatedField(
         source="assignee", queryset=User.objects.all(), required=False, allow_null=True
@@ -301,21 +320,7 @@ class IncidentReassignSerializer(serializers.Serializer):
     comment = serializers.CharField(required=False, allow_blank=True, default="", max_length=2000)
 
     def validate(self, attrs):
-        if not attrs.get("assignee") and not attrs.get("team"):
-            raise serializers.ValidationError("必须指定新的负责人 (assignee_id) 或团队 (team_id)。")
-        validate_workspace_fk_fields(self, attrs, {"team": "负责团队"})
-        assignee = attrs.get("assignee")
-        ws_id = self.context.get("workspace_id")
-        if assignee is not None and ws_id is not None:
-            from apps.workspace.models import WorkspaceRole
-            from apps.workspace.permissions import has_workspace_role
-
-            if not getattr(assignee, "is_active", False) or not has_workspace_role(
-                assignee, int(ws_id), WorkspaceRole.MEMBER
-            ):
-                raise serializers.ValidationError(
-                    {"assignee_id": "目标负责人必须已启用且在当前协作空间具备 MEMBER 及以上处置权限。"}
-                )
+        _validate_reassign_targets(self, attrs)
         return attrs
 
 
@@ -346,10 +351,37 @@ class IncidentUpdateSerializer(serializers.Serializer):
 
 
 class IncidentBatchActionSerializer(serializers.Serializer):
-    incident_ids = serializers.ListField(child=serializers.IntegerField(), min_length=1)
-    action = serializers.ChoiceField(choices=(("ack", "认领"), ("resolve", "解决")))
+    incident_ids = serializers.ListField(
+        child=serializers.IntegerField(min_value=1, max_value=2147483647),
+        min_length=1,
+        max_length=200,
+    )
+    action = serializers.ChoiceField(
+        choices=(
+            ("ack", "认领"),
+            ("resolve", "解决"),
+            ("snooze", "暂缓通知"),
+            ("reassign", "转派"),
+        )
+    )
     comment = serializers.CharField(required=False, allow_blank=True, default="", max_length=2000)
     sync_close_alerts = serializers.BooleanField(required=False, default=True)
+    minutes = serializers.IntegerField(min_value=1, max_value=10080, required=False, allow_null=True)
+    assignee_id = serializers.PrimaryKeyRelatedField(
+        source="assignee", queryset=User.objects.all(), required=False, allow_null=True
+    )
+    team_id = serializers.PrimaryKeyRelatedField(
+        source="team", queryset=Team.objects.all(), required=False, allow_null=True
+    )
+
+    def validate(self, attrs):
+        action = attrs.get("action")
+        if action == "snooze":
+            if attrs.get("minutes") is None:
+                attrs["minutes"] = 120
+        elif action == "reassign":
+            _validate_reassign_targets(self, attrs)
+        return attrs
 
 
 class IncidentManualCreateSerializer(serializers.Serializer):

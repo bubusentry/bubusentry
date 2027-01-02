@@ -68,7 +68,9 @@ def _required_scope_for_request(request) -> str | None:
         return "integrations:read" if is_read else "config:write"
     if path.startswith("/api/v1/workspaces/my-permissions/"):
         return None
-    if path.startswith(("/api/v1/workspaces/available-users/", "/api/v1/workspaces/org-directory/")):
+    if path.startswith(
+        ("/api/v1/workspaces/available-users/", "/api/v1/workspaces/org-directory/", "/api/v1/workspaces/saved-views/")
+    ):
         return "config:read" if is_read else "config:write"
     if path.startswith("/api/v1/workspaces/"):
         return None if is_read else "config:write"
