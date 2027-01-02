@@ -1,6 +1,6 @@
 {
 	"name": "bubusentry-web",
-	"version": "1.0.0",
+	"version": "1.1.0",
 	"description": "BubuSentry（布布哨兵）企业级多源告警收敛、智能降噪与 On-Call 故障协同响应平台前端控制台",
 	"license": "Apache-2.0",
 	"scripts": {

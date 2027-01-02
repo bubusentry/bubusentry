@@ -21,7 +21,7 @@
 <p align="center">
   <img src="https://img.shields.io/badge/AI-SRE%20Agent%20%2B%20MCP%20Server-FF6B35?logo=openai&logoColor=white" alt="AI SRE Agent + MCP" />
   <img src="https://img.shields.io/badge/LLM-OpenAI%20%7C%20Claude%20%7C%20DeepSeek%20%7C%20Ollama-00B4D8" alt="Multi-LLM" />
-  <img src="https://img.shields.io/badge/IM-WeCom%20%7C%20Feishu%20%7C%20DingTalk%20%7C%20SMS%2FVoice-07C160" alt="Omnichannel IM" />
+  <img src="https://img.shields.io/badge/IM-WeCom%20%7C%20Feishu%20%7C%20DingTalk%20%7C%20Slack%20%7C%20SMS%2FVoice-07C160" alt="Omnichannel IM" />
   <img src="https://img.shields.io/badge/Database-PostgreSQL%2015%20%7C%20MySQL%208%20%7C%20SQLite-336791" alt="PostgreSQL 15 / MySQL 8 / SQLite" />
   <img src="https://img.shields.io/badge/Stack-Django%204.2%20%2B%20Vue%203%20%2B%20Celery-092E20" alt="Django 4.2 + Vue 3 + Celery" />
 </p>
@@ -41,10 +41,10 @@
 
 - **🤖 Controlled AI SRE Agent + Bi-Directional MCP**
   Far beyond a chatbot wrapper: runs bounded multi-step read-only Tool Calling (connecting external Prometheus / Loki / K8s / CMDB MCP servers), enforces **3-section evidence reports with server-side anti-hallucination citation checks**, scrubs secrets before LLM calls, and supports private local Ollama / DeepSeek models — while exposing a native **BubuSentry MCP Server** for Cursor, Claude Code, and Antigravity.
-- **🔇 Full-Pipeline Noise Reduction & Explainable Routing**
-  Pre-drop rules, fingerprint deduplication, one-off/recurring/Cron maintenance silences, root-cause inhibition, heartbeat dead-man's switches, flapping protection, and topology-aware correlation. Includes a **7-stage read-only decision trace** (explaining why an alert did or didn't page) and **side-effect-free What-If Historical Replay** before publishing routing changes.
-- **📲 Reliable On-Call Paging & Deep IM War Rooms**
-  24×7/weighted rotations, overrides, service calendars, and fixed-time reachability simulation. Native support for **WeCom AI Bot WS / App, Feishu WS, DingTalk Stream ActionCard & Interactive Cards, SMS & Voice DTMF ack**, plus War Room group ChatOps. Built-in **4-state delivery receipt evidence (`accepted` / `success` / `failed` / `unknown`) + manual verification workbench** — never mistaking a generic `2xx` for confirmed delivery.
+- **🔇 Full-Pipeline Noise Reduction, Simulator & Config Health**
+  Pre-drop rules, fingerprint deduplication, one-off/recurring/Cron maintenance silences, root-cause inhibition, heartbeat dead-man's switches, flapping protection, and topology-aware correlation. Includes a **read-only 6-stage Pipeline Simulator**, **6-check Configuration Health diagnostics**, **7-stage alert decision trace**, **Routing What-If Replay**, and **one-click noise-to-rule prefill**.
+- **📲 Reliable On-Call Paging & Four-Platform IM War Rooms**
+  24×7/weighted rotations, overrides, service calendars, and fixed-time reachability simulation. Native bi-directional cards & War Room lifecycle across **WeCom (App / AI Bot WS), Feishu WS, DingTalk Stream, Slack Socket Mode**, plus **SMS & Voice DTMF ack** and ChatOps. Built-in **4-state delivery receipt evidence (`accepted` / `success` / `failed` / `unknown`) + manual verification workbench** — never mistaking a generic `2xx` for confirmed delivery.
 - **📢 Public Status Pages & Postmortem Closure**
   Public, password-protected, or authenticated status pages with 90-day uptime bars and AI one-click customer-safe update polishing; one-click postmortem drafts with AI action-item extraction and L1–L3 escalation nudges.
 - **🧩 Zero Hardcoded Rules & Six-Chain Plugin Architecture**
@@ -105,7 +105,7 @@ flowchart LR
 | Category | Built-In Support | Extension Hook |
 |---|---|---|
 | **Monitoring Sources** | Prometheus / Alertmanager, Zabbix 5/6/7, Alibaba Cloud (CMS 1.0 / 2.0 / SLS / ARMS), Tencent Cloud Monitor, Generic Webhook, Heartbeats | `bubusentry.inbound_adapters` + drop-in dir |
-| **IM & Alerting Channels** | WeCom (Bot / App / AI Bot WS), Feishu (Bot / WS Cards), DingTalk (Bot / Stream ActionCard & Interactive Cards), SMS & Voice DTMF (Aliyun / Tencent / HTTP), SMTP, Outbound Webhook | `bubusentry.channel_plugins` |
+| **IM & Alerting Channels** | WeCom (Bot / App / AI Bot WS), Feishu (Bot / WS Cards), DingTalk (Bot / Stream ActionCard & Interactive Cards), Slack (Socket Mode Block Kit & War Rooms), SMS & Voice DTMF (Aliyun / Tencent / HTTP), SMTP, Outbound Webhook | `bubusentry.channel_plugins` |
 | **LLMs & Agents** | OpenAI-compatible (GPT / DeepSeek / Qwen / vLLM / Ollama), Anthropic Claude, Custom HTTP Agent, External MCP Servers | `bubusentry.ai_plugins` |
 | **Directory & Identity** | WeCom, Feishu, DingTalk directory sync, LDAP / AD, Generic HTTP directory; password, OAuth2 SSO, and phone OTP login | `bubusentry.identity_plugins` |
 | **CMDB Enrichment** | BlueKing CMDB, NetBox, VeOps, Generic HTTP CMDB (scheduled offline Celery cache — never blocks alert ingest) | `bubusentry.cmdb_plugins` |
