@@ -114,21 +114,13 @@ class RoutingRuleViewSet(WorkspaceScopedMixin, viewsets.ModelViewSet):
     @extend_schema(summary="只读预览样本事件的路由命中、拓扑归并与实际预计负责人 (S14-04)")
     @action(detail=False, methods=["post"], url_path="preview")
     def preview(self, request):
+        from apps.common.matchers import normalize_matcher_event_payload
         from .service import preview_routing_decision
 
         ws_id = self.get_active_workspace_id()
         if ws_id is None:
             return Response({"detail": "必须指定 X-Workspace-Id 或 workspace_id。"}, status=status.HTTP_400_BAD_REQUEST)
-        data = request.data if isinstance(request.data, dict) else {}
-        normalized_event = {
-            "title": str(data.get("title") or ""),
-            "description": str(data.get("description") or ""),
-            "severity": str(data.get("severity") or "P2"),
-            "status": str(data.get("status") or "firing"),
-            "host": str(data.get("host") or ""),
-            "fingerprint": str(data.get("fingerprint") or ""),
-            "labels": dict(data.get("labels") or {}) if isinstance(data.get("labels"), dict) else {},
-        }
+        normalized_event = normalize_matcher_event_payload(request.data)
         decision = preview_routing_decision(ws_id, normalized_event)
         if decision is None:
             return Response(

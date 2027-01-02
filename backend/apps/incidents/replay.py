@@ -9,6 +9,7 @@ from typing import Any
 from django.utils import timezone
 
 from apps.alerts.models import Alert, AlertActionLog, AlertActionType
+from apps.common.matchers import alert_to_matcher_event
 from apps.enrichments.matchers import evaluate_matchers
 from apps.notifications.models import NotificationChannel
 from apps.oncall.models import EscalationPolicy, OnCallSchedule, ServiceCalendar
@@ -389,7 +390,7 @@ def replay_routing_rules_on_history(
     eff_limit = max(1, min(int(limit or 200), 500))
     now = timezone.now()
 
-    qs = Alert.objects.filter(workspace_id=workspace_id)
+    qs = Alert.objects.select_related("integration").filter(workspace_id=workspace_id)
     if alert_ids:
         clean_ids = [int(i) for i in alert_ids if str(i).isdigit()]
         qs = qs.filter(id__in=clean_ids)
@@ -443,15 +444,7 @@ def replay_routing_rules_on_history(
                 "host": a.host,
                 "at_time": a.first_fired_at or a.created_at or now,
                 "sample_tags": tags,
-                "event_dict": {
-                    "title": a.title,
-                    "description": a.description,
-                    "severity": a.severity,
-                    "status": a.status,
-                    "host": a.host,
-                    "fingerprint": a.fingerprint,
-                    "labels": a.labels_json or {},
-                },
+                "event_dict": alert_to_matcher_event(a),
             }
         )
 

@@ -60,6 +60,12 @@ def run_mapping_pipeline(
             integration_id=integration.id,
         )
         normalized = mapped["normalized"]
+        # Align canonical integration_id, integration_name, source & adapter_type fields with
+        # `alert_to_matcher_event` so DropRule / SilenceRule / InhibitRule / RoutingRule match identically.
+        normalized.setdefault("integration_id", str(integration.id) if getattr(integration, "id", None) else "")
+        normalized.setdefault("integration_name", getattr(integration, "name", "") or "")
+        normalized.setdefault("source", getattr(integration, "name", "") or "")
+        normalized.setdefault("adapter_type", getattr(integration, "adapter_type", "") or "")
 
         enrichment_trace: dict[str, Any] = {"added_labels": {}, "traces": []}
         tag_rules_trace: dict[str, Any] = {"added_labels": {}, "matched_rules": []}

@@ -469,7 +469,7 @@
   - 后端策略与回执可见性（零数据库迁移）：在 `apps/workspace/commands.py` 与 `WorkspaceViewSet` 新增 `GET/PATCH /api/v1/workspaces/{id}/im-collab-policy/`（复用 `resolve_card_policy` / `resolve_warroom_policy` 统一严格校验，`VIEWER+` 只读、`ADMIN+` 原子写）；在 `card_sync.py` 沉淀白名单投影 `serialize_incident_card_receipts`（严禁泄露 `meta` / 企微 `response_code`），扩展 `GET /api/v1/incidents/{id}/warroom/` 返回 `scheduled_archive_at` 与 `card_receipts`，并新增 `POST /api/v1/incidents/{id}/warroom/sync-cards/`（`MEMBER+` 手动刷卡入口）。
   - 前端模块化落地与全双语守卫：新增独立子组件 `WorkspaceImCollabPolicyCard.vue`（挂于「协作空间 → 策略」Tab，支持增量 PATCH、零改动跳过、加载双拦截与空间切换代次锁）及 `IncidentCardReceiptsPanel.vue`（挂于故障抽屉作战室 Tab，展示各渠道卡片同步状态/跳过与失败原因及一键刷新按钮），补齐中英文词条与 Gate 10 / 行为守卫，全量后端回归、TS 零诊断与 Vite 构建全通。
 
-### Sprint 20 · 配置可信度与响应台极速闭环（路线 A · 4 批，进行中）
+### Sprint 20 · 配置可信度与响应台极速闭环（路线 A · 4 批，✅ 全部完成）
 
 > 目标：不横向扩张外围模块，把现有「配置验证 → 响应处置 → 噪音治理」核心闭环打磨到可预判、不漏报、3 秒直达的商业化体验；优先复用既有领域引擎与标准组件，严格控制迁移数量。
 
@@ -483,9 +483,9 @@
   - 故障台 [IncidentScopeBar.vue](../web/src/views/bubusentry/incidents/IncidentScopeBar.vue) 与 [IncidentActionDialogs.vue](../web/src/views/bubusentry/incidents/IncidentActionDialogs.vue) 补齐风暴期高频「批量暂缓（Snooze）」与「批量转派（Reassign）」，后端统一复用 `apps/incidents/commands.py` 领域服务（严格复核 `MEMBER+` 归属与跨空间边界、并发行锁跳过已解决单并明确返回 `processed_ids / skipped_ids / skipped_reasons`），完整保留审计时间线、作战室成员联动与跨入口原地刷卡。
   - 告警台与故障台复用 `useWorkbenchShortcuts.ts` 与 `<ShortcutHelpDialog />` 补齐高频键盘快捷键（`/` 聚焦搜索、`a` 认领/处理中、`r` 解决/关闭、`s` 暂缓、`?` 快捷键速查浮层；输入框/编辑器/弹窗/IME/修饰键聚焦及 `<keep-alive>` 切出时自动静默防误触，处置类按键严格要求已打开抽屉或已选中条目）。
   - 新增告警台/故障台**已保存筛选视图（Saved Views）**（单张极简兼容表 `saved_filter_views`，通过非空 `scope_owner_key` 保证 PG15 + MySQL8 + SQLite 唯一约束完全一致）：支持个人私有视图（`VIEWER+` 仅本人可见可改）与空间共享视图（`ADMIN+` 维护、`VIEWER+` 只读复用）全量 CRUD、双击快速编辑、置顶排序、白名单筛选校验与严格 `workspace_id` 多租户隔离。
-- **S20-04 · 从噪音直达治理闭环 + 静默页模块化收尾**
-  - 在实时告警抽屉与「治理分析 → Top 噪音源」提供一键带当前标签预填拉起「新建静默 / 抑制 / 丢弃 / 路由规则」弹窗（仅预填匹配条件，仍由用户确认保存，零静默落库）。
-  - 按「先拆后堆」原则模块化拆解存量单文件 `web/src/views/bubusentry/silences/index.vue`（瘦壳 + 独立列表/弹窗/维护窗口预览子组件，补齐双语词条与竞态锁，零数据库迁移）。
+- **S20-04 · 从噪音直达治理闭环 + 静默页模块化收尾 ✅ 已完成**
+  - 新增跨页一次性规则预填引擎 `web/src/utils/ruleDraftPrefill.ts`（严格绑定 `workspaceId`、5 分钟过期与一次消费、切空间立即清空作废），在实时告警抽屉（`AlertDetailBody.vue`）与「治理分析 → Top 噪音源」（独立拆分 `AnalyticsTopNoiseCard.vue`）提供一键带当前标签/标题/主机/接入源（按唯一 `integration_id` 防同名扩大范围，并对 `severity` 等规范字段对齐顶层值）预填规则名称与匹配条件拉起「新建静默 / 抑制 / 丢弃 / 路由规则」弹窗（草稿仅预填、顶部展示来源提示条，仍由用户确认保存，零静默落库），同步拉齐后端 `integration_id` / `integration_name` / `adapter_type` 规范匹配字段在 `run_mapping_pipeline`、仿真器、实发路由、`/routing-rules/preview/`、历史回放与决策链路 6 处一致性。
+  - 模块化拆解 `web/src/views/bubusentry/silences/index.vue` 为瘦壳列表页 + 独立弹窗与维护窗口预览组件 `SilenceRuleDialog.vue`，补齐空间切换竞态锁、失活关窗与双语词条（零数据库迁移）。
 
 ### Sprint 21 · On-Call 值班防漏与平台自观测打磨（路线 B · 3 批 + 1 选配，待实施）
 

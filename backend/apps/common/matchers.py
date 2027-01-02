@@ -57,7 +57,16 @@ def validate_matchers(matchers: Any, allow_empty: bool = False) -> list[dict[str
     return matchers
 
 
-_CANONICAL_EVENT_FIELDS = {"severity", "status", "title", "description", "host"}
+_CANONICAL_EVENT_FIELDS = {
+    "severity",
+    "status",
+    "title",
+    "description",
+    "host",
+    "integration_id",
+    "integration_name",
+    "adapter_type",
+}
 
 
 def resolve_matcher_field(event: dict[str, Any], key: str) -> str:
@@ -79,11 +88,20 @@ def resolve_matcher_field(event: dict[str, Any], key: str) -> str:
 _resolve_field_value = resolve_matcher_field
 
 
-def alert_to_matcher_event(alert: Any) -> dict[str, Any]:
-    """Convert an Alert ORM instance into the canonical normalized dict for `evaluate_matchers`."""
-    integration = None
-    if getattr(alert, "integration_id", None):
-        integration = getattr(alert, "integration", None)
+_UNSET = object()
+
+
+def alert_to_matcher_event(alert: Any, *, integration: Any = _UNSET) -> dict[str, Any]:
+    """Convert an Alert ORM instance into the canonical normalized dict for `evaluate_matchers`.
+
+    Pass `integration=...` explicitly when scanning rows under `select_for_update()` (where PG forbids
+    outer-joining nullable FKs) to reuse a preloaded Integration without triggering N+1 lazy lookups.
+    """
+    if integration is _UNSET:
+        integration = getattr(alert, "integration", None) if getattr(alert, "integration_id", None) else None
+    integ_id = getattr(alert, "integration_id", None)
+    if integ_id is None and integration is not None:
+        integ_id = getattr(integration, "id", None)
     return {
         "title": getattr(alert, "title", "") or "",
         "description": getattr(alert, "description", "") or "",
@@ -91,9 +109,31 @@ def alert_to_matcher_event(alert: Any) -> dict[str, Any]:
         "status": getattr(alert, "status", "") or "",
         "host": getattr(alert, "host", "") or "",
         "fingerprint": getattr(alert, "fingerprint", "") or "",
+        "integration_id": str(integ_id) if integ_id not in (None, "") else "",
+        "integration_name": getattr(integration, "name", "") if integration else "",
         "source": getattr(integration, "name", "") if integration else "",
         "adapter_type": getattr(integration, "adapter_type", "") if integration else "",
         "labels": dict(getattr(alert, "labels_json", None) or {}),
+    }
+
+
+def normalize_matcher_event_payload(data: Any) -> dict[str, Any]:
+    """Build a canonical matcher event dict from an API/preview request payload."""
+    raw = data if isinstance(data, dict) else {}
+    raw_integ_id = raw.get("integration_id")
+    integ_id_str = "" if raw_integ_id in (None, "") or isinstance(raw_integ_id, bool) else str(raw_integ_id).strip()
+    return {
+        "title": str(raw.get("title") or ""),
+        "description": str(raw.get("description") or ""),
+        "severity": str(raw.get("severity") or "P2"),
+        "status": str(raw.get("status") or "firing"),
+        "host": str(raw.get("host") or ""),
+        "fingerprint": str(raw.get("fingerprint") or ""),
+        "integration_id": integ_id_str,
+        "integration_name": str(raw.get("integration_name") or ""),
+        "source": str(raw.get("source") or raw.get("integration_name") or ""),
+        "adapter_type": str(raw.get("adapter_type") or ""),
+        "labels": dict(raw.get("labels") or {}) if isinstance(raw.get("labels"), dict) else {},
     }
 
 

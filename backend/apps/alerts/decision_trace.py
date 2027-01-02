@@ -20,6 +20,7 @@ def _iso(dt) -> str | None:
 
 def build_alert_decision_trace(alert: Alert) -> dict[str, Any]:
     """Assemble a structured 7-stage pipeline decision trace for a single Alert."""
+    from apps.common.matchers import alert_to_matcher_event
     from apps.enrichments.engine import run_tag_rules
     from apps.incidents.models import Incident, IncidentTimeline, TimelineEventType
     from apps.incidents.service import preview_routing_decision
@@ -66,15 +67,7 @@ def build_alert_decision_trace(alert: Alert) -> dict[str, Any]:
         .order_by("created_at", "id")[:20]
     )
 
-    event_dict = {
-        "title": alert.title,
-        "description": alert.description,
-        "severity": alert.severity,
-        "status": alert.status,
-        "host": alert.host,
-        "fingerprint": alert.fingerprint,
-        "labels": dict(alert.labels_json or {}),
-    }
+    event_dict = alert_to_matcher_event(alert)
 
     # Helpers to inspect action log history
     logs_by_type: dict[str, list[AlertActionLog]] = {}

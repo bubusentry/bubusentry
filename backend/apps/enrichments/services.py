@@ -112,7 +112,8 @@ def sync_tag_rule_to_active_alerts(rule: TagRule) -> int:
         return 0
 
     alerts = list(
-        Alert.objects.filter(workspace_id=rule.workspace_id)
+        Alert.objects.select_related("integration")
+        .filter(workspace_id=rule.workspace_id)
         .exclude(handling_status=AlertHandlingStatus.CLOSED)
         .order_by("-last_fired_at")[:500]
     )

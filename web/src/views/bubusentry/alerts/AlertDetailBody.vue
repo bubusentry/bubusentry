@@ -1,9 +1,18 @@
 <script setup lang="ts">
 import { ref, watch } from 'vue';
+import { useRouter } from 'vue-router';
 import { useI18n } from 'vue-i18n';
+import { ArrowDown } from '@element-plus/icons-vue';
 import { alertApi, type AlertActionLogItem, type AlertDecisionTrace, type AlertItem, type TagMetaItem } from '/@/api/bubusentry/alert';
 import type { AlertHandleActionCode } from '/@/api/bubusentry/workspace';
 import { useWorkspaceStore } from '/@/stores/workspace';
+import {
+	buildMatchersFromAlert,
+	buildSuggestedRuleName,
+	getRuleDraftRouteLocation,
+	saveRuleDraftPrefill,
+	type RuleDraftTarget,
+} from '/@/utils/ruleDraftPrefill';
 import AiDiagnosisPanel from '/@/components/bubusentry/AiDiagnosisPanel.vue';
 import AlertActionLogsTab from './AlertActionLogsTab.vue';
 import AlertDecisionTraceTab from './AlertDecisionTraceTab.vue';
@@ -54,6 +63,7 @@ const emit = defineEmits<{
 }>();
 
 const { t } = useI18n();
+const router = useRouter();
 const workspaceStore = useWorkspaceStore();
 const aiPanelRef = ref<InstanceType<typeof AiDiagnosisPanel> | null>(null);
 const decisionTrace = ref<AlertDecisionTrace | null>(null);
@@ -99,6 +109,31 @@ watch(
 	},
 	{ immediate: true }
 );
+
+function handleCreateRuleFromAlert(target: RuleDraftTarget) {
+	const wsId = workspaceStore.activeWorkspaceId;
+	if (!wsId || !props.selectedAlert) return;
+	if (target === 'silence' ? !props.canHandle : !props.canConfigure) return;
+	const matchers = buildMatchersFromAlert(props.selectedAlert, props.selectedLabels);
+	if (matchers.length === 0) return;
+	const prefixKeyMap: Record<RuleDraftTarget, string> = {
+		silence: 'message.bubu.workbench.rulePrefill.prefixSilence',
+		inhibit: 'message.bubu.workbench.rulePrefill.prefixInhibit',
+		drop: 'message.bubu.workbench.rulePrefill.prefixDrop',
+		routing: 'message.bubu.workbench.rulePrefill.prefixRouting',
+	};
+	const subject = props.selectedAlert.title || props.selectedAlert.host || `#${props.selectedAlert.id}`;
+	const draft = saveRuleDraftPrefill({
+		workspaceId: wsId,
+		target,
+		matchers,
+		suggestedName: buildSuggestedRuleName(t(prefixKeyMap[target]), subject),
+		sourceKind: 'alert',
+		sourceLabel: subject,
+	});
+	emit('close-to-filtered');
+	router.push(getRuleDraftRouteLocation(draft));
+}
 
 function refreshAiPanel() {
 	aiPanelRef.value?.refresh();
@@ -207,6 +242,33 @@ defineExpose({ refreshAiPanel });
 				<el-button v-if="canHandle" size="small" type="primary" plain @click="emit('open-quick-silence')">
 					{{ t('message.bubu.alerts.actions.quickSilence') }}
 				</el-button>
+				<el-dropdown
+					v-if="canHandle || canConfigure"
+					trigger="click"
+					size="small"
+					@command="(cmd: RuleDraftTarget) => handleCreateRuleFromAlert(cmd)"
+				>
+					<el-button size="small" plain>
+						{{ t('message.bubu.workbench.rulePrefill.entryBtn') }}
+						<el-icon class="el-icon--right"><ArrowDown /></el-icon>
+					</el-button>
+					<template #dropdown>
+						<el-dropdown-menu>
+							<el-dropdown-item v-if="canHandle" command="silence">
+								{{ t('message.bubu.workbench.rulePrefill.createSilence') }}
+							</el-dropdown-item>
+							<el-dropdown-item v-if="canConfigure" command="inhibit">
+								{{ t('message.bubu.workbench.rulePrefill.createInhibit') }}
+							</el-dropdown-item>
+							<el-dropdown-item v-if="canConfigure" command="drop">
+								{{ t('message.bubu.workbench.rulePrefill.createDrop') }}
+							</el-dropdown-item>
+							<el-dropdown-item v-if="canConfigure" command="routing">
+								{{ t('message.bubu.workbench.rulePrefill.createRouting') }}
+							</el-dropdown-item>
+						</el-dropdown-menu>
+					</template>
+				</el-dropdown>
 				<el-button v-if="canManageLabels" size="small" plain @click="emit('open-add-label')">
 					{{ t('message.bubu.alerts.actions.addLabel') }}
 				</el-button>

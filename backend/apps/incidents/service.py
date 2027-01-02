@@ -17,6 +17,7 @@ from django.db import IntegrityError, transaction
 from django.utils import timezone
 
 from apps.alerts.models import Alert, AlertHandlingStatus, AlertStatus
+from apps.common.matchers import alert_to_matcher_event
 from apps.notifications.models import NotificationChannel
 from apps.pipeline.locks import fingerprint_lock
 
@@ -196,15 +197,7 @@ def route_and_group_alert(alert: Alert) -> tuple[Incident | None, bool]:
         if ws_policy.get("flapping_suppress_notifications", True):
             return None, False
 
-    event_dict = {
-        "title": alert.title,
-        "description": alert.description,
-        "severity": alert.severity,
-        "status": alert.status,
-        "host": alert.host,
-        "fingerprint": alert.fingerprint,
-        "labels": alert.labels_json or {},
-    }
+    event_dict = alert_to_matcher_event(alert)
     rule = match_routing_rule(alert.workspace_id, event_dict)
     if rule is None:
         return None, False

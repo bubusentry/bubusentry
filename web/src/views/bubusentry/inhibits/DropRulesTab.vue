@@ -29,6 +29,7 @@ const dropSearch = ref('');
 const dropDialogVisible = ref(false);
 const editingDropId = ref<number | null>(null);
 const saving = ref(false);
+const prefillSource = ref('');
 const dropForm = reactive({
 	name: '',
 	description: '',
@@ -47,6 +48,7 @@ function isScopeValid(reqWsId: number | null, reqScopeGen: number): boolean {
 function invalidateDialogSession() {
 	dialogSessionSeq += 1;
 	saving.value = false;
+	prefillSource.value = '';
 }
 
 watch(
@@ -96,15 +98,23 @@ async function fetchDrops(resetPage = false) {
 	}
 }
 
-function openCreateDrop() {
+function openCreateDrop(prefill?: { name?: string; matchers?: MatcherItem[]; sourceLabel?: string }) {
 	if (!props.canConfigure) return;
 	invalidateDialogSession();
 	editingDropId.value = null;
-	dropForm.name = '';
+	dropForm.name = prefill?.name ? String(prefill.name).trim() : '';
 	dropForm.description = '';
 	dropForm.priority = 100;
 	dropForm.is_active = true;
-	dropForm.matchers = [{ key: 'env', op: '=', value: 'test' }];
+	dropForm.matchers =
+		prefill?.matchers && prefill.matchers.length > 0
+			? prefill.matchers.map((m) => ({
+					key: m.key,
+					op: m.op,
+					value: Array.isArray(m.value) ? m.value.join(',') : m.value,
+				}))
+			: [{ key: 'env', op: '=', value: 'test' }];
+	prefillSource.value = prefill?.sourceLabel || '';
 	dropDialogVisible.value = true;
 }
 
@@ -275,6 +285,15 @@ defineExpose({ fetchDrops, openCreateDrop, resetWorkspaceState, closeDialogs });
 		:title="editingDropId ? t('message.bubu.inhibits.editDropTitle') : t('message.bubu.inhibits.createDropTitle')"
 		width="680px"
 	>
+		<el-alert
+			v-if="prefillSource && !editingDropId"
+			type="warning"
+			:closable="false"
+			show-icon
+			style="margin-bottom: 10px"
+			:title="t('message.bubu.workbench.rulePrefill.bannerTitle', { source: prefillSource, count: dropForm.matchers.length })"
+			:description="t('message.bubu.workbench.rulePrefill.bannerDesc')"
+		/>
 		<el-alert
 			type="info"
 			:closable="false"

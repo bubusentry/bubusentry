@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, reactive, ref } from 'vue';
+import { computed, reactive, ref, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
 import { ElMessage } from 'element-plus';
 import {
@@ -42,7 +42,16 @@ const { t } = useI18n();
 
 const dialogVisible = ref(false);
 const editingId = ref<number | null>(null);
+const prefillSource = ref('');
 const commonGroupKeys = ['service', 'env', 'cluster', 'host', 'severity', 'integration_key'];
+
+watch(
+	dialogVisible,
+	(val) => {
+		if (!val) prefillSource.value = '';
+	},
+	{ flush: 'sync' }
+);
 
 const form = reactive({
 	name: '',
@@ -145,15 +154,23 @@ function buildCurrentDraftPayload(): Partial<RoutingRuleItem> {
 	};
 }
 
-function openCreate() {
+function openCreate(prefill?: { name?: string; matchers?: MatcherItem[]; sourceLabel?: string }) {
 	if (!props.canConfigure) return;
 	editingId.value = null;
-	form.name = '';
+	form.name = prefill?.name ? String(prefill.name).trim() : '';
 	form.description = '';
 	form.priority = 100;
 	form.is_default = false;
 	form.is_active = true;
-	form.matchers = [{ key: 'severity', op: 'in', value: 'P0,P1' }];
+	form.matchers =
+		prefill?.matchers && prefill.matchers.length > 0
+			? prefill.matchers.map((m) => ({
+					key: m.key,
+					op: m.op,
+					value: Array.isArray(m.value) ? m.value.join(',') : m.value,
+				}))
+			: [{ key: 'severity', op: 'in', value: 'P0,P1' }];
+	prefillSource.value = prefill?.sourceLabel || '';
 	form.group_by_keys = ['service', 'host'];
 	form.group_wait_seconds = 30;
 	form.group_interval_seconds = 300;
@@ -184,6 +201,7 @@ function openCreate() {
 
 function openEdit(row: RoutingRuleItem) {
 	if (!props.canConfigure) return;
+	prefillSource.value = '';
 	editingId.value = row.id;
 	form.name = row.name;
 	form.description = row.description;
@@ -269,7 +287,11 @@ async function submitRule() {
 	emit('saved');
 }
 
-defineExpose({ openCreate, openEdit });
+function close() {
+	dialogVisible.value = false;
+}
+
+defineExpose({ openCreate, openEdit, close });
 </script>
 
 <template>
@@ -278,6 +300,15 @@ defineExpose({ openCreate, openEdit });
 		:title="editingId ? t('message.bubu.routing.editDialogTitle') : t('message.bubu.routing.createDialogTitle')"
 		width="680px"
 	>
+		<el-alert
+			v-if="prefillSource && !editingId"
+			type="info"
+			show-icon
+			:closable="false"
+			style="margin-bottom: 14px"
+			:title="t('message.bubu.workbench.rulePrefill.bannerTitle', { source: prefillSource, count: form.matchers.length })"
+			:description="t('message.bubu.workbench.rulePrefill.bannerDesc')"
+		/>
 		<el-form label-position="top">
 			<el-row :gutter="12">
 				<el-col :span="14">

@@ -1,12 +1,16 @@
 <script setup lang="ts">
-import { computed, onDeactivated, onMounted, ref, watch } from 'vue';
+import { computed, nextTick, onActivated, onDeactivated, onMounted, ref, watch } from 'vue';
+import { useRoute, useRouter } from 'vue-router';
 import { useI18n } from 'vue-i18n';
 import { useWorkspaceStore } from '/@/stores/workspace';
 import { useRouteTab } from '/@/composables/useRouteTab';
+import { consumeRuleDraftPrefill } from '/@/utils/ruleDraftPrefill';
 import InhibitRulesTab from './InhibitRulesTab.vue';
 import DropRulesTab from './DropRulesTab.vue';
 
 const { t } = useI18n();
+const route = useRoute();
+const router = useRouter();
 const workspaceStore = useWorkspaceStore();
 const canConfigure = computed(() => workspaceStore.activeCapabilities.can_configure);
 const activeTab = useRouteTab<'inhibits' | 'drops'>('inhibits', ['inhibits', 'drops']);
@@ -45,15 +49,53 @@ watch(
 	}
 );
 
+async function applyPendingPrefill() {
+	if (!route.query.prefill) return;
+	const wsId = workspaceStore.activeWorkspaceId;
+	const wantDrop = route.query.tab === 'drops' || activeTab.value === 'drops';
+	const draft =
+		(wantDrop ? consumeRuleDraftPrefill('drop', wsId) : consumeRuleDraftPrefill('inhibit', wsId)) ||
+		consumeRuleDraftPrefill('drop', wsId) ||
+		consumeRuleDraftPrefill('inhibit', wsId);
+	const nextQuery = { ...route.query };
+	delete nextQuery.prefill;
+	router.replace({ path: '/bubusentry/inhibits', query: nextQuery });
+	if (!draft || !canConfigure.value) return;
+	activeTab.value = draft.target === 'drop' ? 'drops' : 'inhibits';
+	await nextTick();
+	const payload = { name: draft.suggestedName, matchers: draft.matchers, sourceLabel: draft.sourceLabel };
+	if (draft.target === 'drop') {
+		dropTabRef.value?.openCreateDrop(payload);
+	} else {
+		inhibitTabRef.value?.openCreate(payload);
+	}
+}
+
+watch(
+	() => route.query.prefill,
+	(val) => {
+		if (val && route.path === '/bubusentry/inhibits' && workspaceStore.activeWorkspaceId) {
+			applyPendingPrefill();
+		}
+	}
+);
+
 onDeactivated(() => {
 	inhibitTabRef.value?.closeDialogs?.();
 	dropTabRef.value?.closeDialogs?.();
+});
+
+onActivated(() => {
+	if (route.query.prefill && workspaceStore.activeWorkspaceId) {
+		applyPendingPrefill();
+	}
 });
 
 onMounted(async () => {
 	if (!workspaceStore.loaded) await workspaceStore.fetchPermissions();
 	if (workspaceStore.activeWorkspaceId) {
 		await fetchAll();
+		await applyPendingPrefill();
 	}
 });
 </script>

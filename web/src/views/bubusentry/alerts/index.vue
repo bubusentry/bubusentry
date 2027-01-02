@@ -646,8 +646,8 @@ async function bootstrapWorkspace(wsId: number | null) {
 	await selectAlertFromQuery();
 }
 
-watch(
-	() => [
+const routeFilterSignature = computed(() =>
+	[
 		route.query.alert_id,
 		route.query.incident,
 		route.query.incident_no,
@@ -655,25 +655,21 @@ watch(
 		route.query.host,
 		route.query.search,
 		route.query.status,
-	],
-	async () => {
-		if (route.path !== '/bubusentry/alerts' || !workspaceStore.activeWorkspaceId) return;
-		syncFocusFromRoute();
-		await fetchAlerts();
-		await selectAlertFromQuery();
-	}
+		route.query.integration,
+	]
+		.map((v) => (Array.isArray(v) ? v.join(',') : String(v || '')))
+		.join('|')
 );
 
+watch(routeFilterSignature, async () => {
+	if (route.path !== '/bubusentry/alerts' || !workspaceStore.activeWorkspaceId) return;
+	syncFocusFromRoute();
+	await fetchAlerts();
+	await selectAlertFromQuery();
+});
+
 onActivated(async () => {
-	if (
-		(route.query.alert_id ||
-			route.query.incident ||
-			route.query.label ||
-			route.query.host ||
-			route.query.search ||
-			route.query.status) &&
-		workspaceStore.activeWorkspaceId
-	) {
+	if (routeFilterSignature.value.replace(/\|/g, '') && workspaceStore.activeWorkspaceId) {
 		syncFocusFromRoute();
 		await fetchAlerts();
 		await selectAlertFromQuery();
