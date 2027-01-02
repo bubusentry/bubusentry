@@ -21,16 +21,26 @@ import {
 import type { AlertItem } from '/@/api/bubusentry/alert';
 import { workspaceApi, type TeamItem, type WorkspaceMemberItem } from '/@/api/bubusentry/workspace';
 import FocusDetailDrawer from '/@/components/bubusentry/FocusDetailDrawer.vue';
+import SavedViewsBar from '/@/components/bubusentry/SavedViewsBar.vue';
+import ShortcutHelpDialog from '/@/components/bubusentry/ShortcutHelpDialog.vue';
 import TableSearchInput from '/@/components/bubusentry/TableSearchInput.vue';
 import IncidentActionDialogs from './IncidentActionDialogs.vue';
 import IncidentDetailBody from './IncidentDetailBody.vue';
 import IncidentListPane from './IncidentListPane.vue';
 import IncidentScopeBar, { type IncidentScope } from './IncidentScopeBar.vue';
 import IncidentStatusPublishDialog from './IncidentStatusPublishDialog.vue';
-import { useIncidentActions } from './useIncidentActions';
+import {
+	applyIncidentSavedFilters,
+	buildIncidentListParams,
+	buildIncidentSavedFilters,
+	fetchAllWorkspacePages,
+	getIncidentStreamBadge,
+	useIncidentActions,
+} from './useIncidentActions';
 import { useIncidentStatusPublish } from './useIncidentStatusPublish';
 import { useIncidentWarroom } from './useIncidentWarroom';
 import { playAlertChime, useAlertStream, type AlertStreamEvent } from '/@/composables/useAlertStream';
+import { useWorkbenchShortcuts } from '/@/composables/useWorkbenchShortcuts';
 import { SEVERITY_COLORS } from '/@/constants/bubusentry';
 import { formatDateTime } from '/@/utils/bubusentryFormat';
 import { useWorkspaceStore } from '/@/stores/workspace';
@@ -57,7 +67,10 @@ const selectedIds = ref<number[]>([]);
 const activeIncident = ref<IncidentItem | null>(null);
 const listPaneRef = ref<InstanceType<typeof IncidentListPane> | null>(null);
 const detailBodyRef = ref<InstanceType<typeof IncidentDetailBody> | null>(null);
+const searchInputRef = ref<InstanceType<typeof TableSearchInput> | null>(null);
 const detailDrawerVisible = ref(false);
+const shortcutHelpVisible = ref(false);
+const activeSavedViewId = ref<number | null>(null);
 
 const activeIncidentIndex = computed(() =>
 	activeIncident.value ? incidents.value.findIndex((i) => i.id === activeIncident.value?.id) : -1
@@ -136,6 +149,8 @@ const filters = reactive({
 	severity: '',
 	search: '',
 	only_warroom: false,
+	team: null as number | null,
+	assignee: null as number | null,
 });
 
 const mySummary = ref<IncidentMySummary>({
@@ -163,32 +178,6 @@ function setScope(nextScope: IncidentScope) {
 		filters.status = 'triggered,acknowledged';
 	}
 	fetchIncidents();
-}
-
-function handleIncidentTitleApplied(payload: { incident_id: number; incident_title: string }) {
-	const item = incidents.value.find((i) => i.id === payload.incident_id);
-	if (item) item.title = payload.incident_title;
-	if (activeIncident.value?.id === payload.incident_id) {
-		activeIncident.value.title = payload.incident_title;
-		loadDetail(payload.incident_id);
-	}
-}
-
-function markIncidentAiState(incidentId: number, adopted: boolean) {
-	const item = incidents.value.find((i) => i.id === incidentId);
-	if (item) {
-		item.has_ai_diagnosis = true;
-		if (adopted) item.has_ai_adopted = true;
-	}
-	if (activeIncident.value && activeIncident.value.id === incidentId) {
-		activeIncident.value.has_ai_diagnosis = true;
-		if (adopted) activeIncident.value.has_ai_adopted = true;
-	}
-}
-
-function handleIncidentAiAdopted(incidentId: number) {
-	markIncidentAiState(incidentId, true);
-	loadDetail(incidentId);
 }
 
 const { status: streamStatus, connect: connectStream } = useAlertStream({
@@ -222,18 +211,10 @@ const { status: streamStatus, connect: connectStream } = useAlertStream({
 	},
 });
 
-const streamBadge = computed(() => {
-	if (streamStatus.value === 'connected') {
-		return { text: t('message.bubu.incidents.header.streamConnected'), cls: 'dot-live' };
-	}
-	if (streamStatus.value === 'reconnecting') {
-		return { text: t('message.bubu.incidents.header.streamReconnecting'), cls: 'dot-warn' };
-	}
-	if (streamStatus.value === 'connecting') {
-		return { text: t('message.bubu.incidents.header.streamConnecting'), cls: 'dot-warn' };
-	}
-	return { text: t('message.bubu.incidents.header.streamDisconnected'), cls: 'dot-off' };
-});
+const streamBadge = computed(() => getIncidentStreamBadge(streamStatus.value, t));
+
+let listFetchSeq = 0;
+let metaFetchSeq = 0;
 
 async function fetchIncidents(silent = false, append = false) {
 	const isSilent = silent === true;
@@ -242,19 +223,16 @@ async function fetchIncidents(silent = false, append = false) {
 		if (loadingMore.value || !hasMoreIncidents.value) return;
 		loadingMore.value = true;
 	} else {
+		loadingMore.value = false;
 		if (!isSilent) loading.value = true;
 		incidentPage.value = 1;
 	}
+	const reqWsId = workspaceStore.activeWorkspaceId;
+	const mySeq = isAppend ? listFetchSeq : ++listFetchSeq;
 	const targetPage = isAppend ? incidentPage.value + 1 : 1;
 	try {
-		const params: Record<string, any> = { page: targetPage, page_size: incidentPageSize };
-		if (filters.scope && filters.scope !== 'all') params.scope = filters.scope;
-		if (filters.status) params.status = filters.status;
-		if (filters.severity) params.severity = filters.severity;
-		if (filters.search.trim()) params.search = filters.search.trim();
-		if (filters.only_warroom) params.has_warroom = 'active';
-
-		const res = await incidentApi.list(params);
+		const res = await incidentApi.list(buildIncidentListParams(filters, targetPage, incidentPageSize));
+		if (mySeq !== listFetchSeq || reqWsId !== workspaceStore.activeWorkspaceId) return;
 		if (!isAppend) fetchMySummary();
 		const rows = res.results || [];
 		totalCount.value = res.count || 0;
@@ -270,6 +248,8 @@ async function fetchIncidents(silent = false, append = false) {
 			incidentPage.value = targetPage;
 		} else {
 			incidents.value = rows;
+			const visibleIds = new Set(rows.map((i) => i.id));
+			selectedIds.value = selectedIds.value.filter((id) => visibleIds.has(id));
 			if (activeIncident.value) {
 				const updated = incidents.value.find((i) => i.id === activeIncident.value?.id);
 				if (updated) {
@@ -281,10 +261,9 @@ async function fetchIncidents(silent = false, append = false) {
 		}
 		hasMoreIncidents.value = Boolean(res.next) && incidents.value.length < totalCount.value;
 	} finally {
-		if (isAppend) {
+		if (mySeq === listFetchSeq) {
 			loadingMore.value = false;
-		} else if (!isSilent) {
-			loading.value = false;
+			if (!isAppend) loading.value = false;
 		}
 	}
 }
@@ -300,13 +279,15 @@ function onIncidentListScroll(event: Event) {
 async function fetchWorkspaceMeta() {
 	const wsId = workspaceStore.activeWorkspaceId;
 	if (!wsId) return;
-	const [mRes, tRes, cfgRes] = await Promise.all([
-		workspaceApi.listMembers(wsId),
-		workspaceApi.listTeams(wsId),
+	const myMetaSeq = ++metaFetchSeq;
+	const [allMembers, allTeams, cfgRes] = await Promise.all([
+		fetchAllWorkspacePages((page) => workspaceApi.listMembers(wsId, { page })),
+		fetchAllWorkspacePages((page) => workspaceApi.listTeams(wsId, { page })),
 		insightApi.getConfig().catch(() => null),
 	]);
-	members.value = mRes.results || [];
-	teams.value = tRes.results || [];
+	if (myMetaSeq !== metaFetchSeq || wsId !== workspaceStore.activeWorkspaceId) return;
+	members.value = allMembers;
+	teams.value = allTeams;
 	if (cfgRes) {
 		changeWindowBefore.value = cfgRes.change_window_before_minutes || 30;
 		changeWindowAfter.value = cfgRes.change_window_after_minutes || 15;
@@ -409,10 +390,12 @@ const {
 	resolveMode,
 	resolveForm,
 	reassignVisible,
+	reassignMode,
 	reassignForm,
 	createVisible,
 	createForm,
 	snoozeVisible,
+	snoozeMode,
 	snoozeForm,
 	mergeVisible,
 	mergeForm,
@@ -434,6 +417,7 @@ const {
 	openOrGeneratePostmortem,
 	handleAck,
 	openReassign,
+	openBatchReassign,
 	submitReassign,
 	openResolve,
 	quickOpenResolve,
@@ -452,6 +436,10 @@ const {
 	handleReopen,
 	openMergeDialog,
 	submitMerge,
+	handleIncidentTitleApplied,
+	markIncidentAiState,
+	handleIncidentAiAdopted,
+	triggerIncidentShortcutAction,
 } = useIncidentActions({
 	t,
 	router,
@@ -466,6 +454,38 @@ const {
 	teams,
 	fetchIncidents,
 	loadDetail,
+});
+
+const savedFiltersSnapshot = computed(() => buildIncidentSavedFilters(filters));
+let applyingSavedView = false;
+
+function applySavedViewFilters(raw: Record<string, any>) {
+	applyingSavedView = true;
+	try {
+		Local.set(INCIDENT_SCOPE_STORAGE_KEY, applyIncidentSavedFilters(filters, raw));
+		selectedIds.value = [];
+	} finally {
+		applyingSavedView = false;
+	}
+	fetchIncidents();
+}
+
+watch(
+	savedFiltersSnapshot,
+	() => {
+		selectedIds.value = [];
+		if (!applyingSavedView && activeSavedViewId.value !== null) activeSavedViewId.value = null;
+	},
+	{ flush: 'sync' }
+);
+
+useWorkbenchShortcuts({
+	onFocusSearch: () => searchInputRef.value?.focus?.(),
+	onToggleHelp: () => (shortcutHelpVisible.value = !shortcutHelpVisible.value),
+	isHelpOpen: () => shortcutHelpVisible.value,
+	onAck: () => triggerIncidentShortcutAction('ack'),
+	onResolve: () => triggerIncidentShortcutAction('resolve'),
+	onSnooze: () => triggerIncidentShortcutAction('snooze'),
 });
 
 function focusWarRoomTab() {
@@ -577,8 +597,13 @@ onActivated(async () => {
 watch(
 	() => workspaceStore.activeWorkspaceId,
 	(wsId) => {
+		listFetchSeq += 1;
+		metaFetchSeq += 1;
+		filters.team = null;
+		filters.assignee = null;
 		detailDrawerVisible.value = false;
 		activeIncident.value = null;
+		activeSavedViewId.value = null;
 		incidentWarRoom.value = null;
 		incidentCardReceipts.value = [];
 		selectedIds.value = [];
@@ -629,6 +654,7 @@ onMounted(async () => {
 					<el-option v-for="s in ['P0', 'P1', 'P2', 'P3', 'P4']" :key="s" :label="s" :value="s" />
 				</el-select>
 				<TableSearchInput
+					ref="searchInputRef"
 					v-model="filters.search"
 					:placeholder="t('message.bubu.incidents.header.searchPlaceholder')"
 					width="210px"
@@ -647,8 +673,19 @@ onMounted(async () => {
 					{{ t('message.bubu.incidents.header.newIncident') }}
 				</el-button>
 				<el-button @click="fetchIncidents()">{{ t('message.bubu.domain.actions.refresh') }}</el-button>
+				<el-tooltip :content="t('message.bubu.workbench.shortcuts.entryTooltip')" placement="bottom">
+					<el-button plain @click="shortcutHelpVisible = true">?</el-button>
+				</el-tooltip>
 			</div>
 		</header>
+
+		<SavedViewsBar
+			v-model:active-view-id="activeSavedViewId"
+			page-type="incidents"
+			:can-manage-workspace="caps.can_configure"
+			:current-filters="savedFiltersSnapshot"
+			@apply="applySavedViewFilters"
+		/>
 
 		<IncidentScopeBar
 			:scope="filters.scope"
@@ -658,6 +695,8 @@ onMounted(async () => {
 			@set-scope="setScope"
 			@view-related-alerts="router.push({ path: '/bubusentry/alerts', query: { mine: '1' } })"
 			@batch-ack="batchAck"
+			@batch-snooze="openSnooze('batch')"
+			@batch-reassign="openBatchReassign"
 			@batch-resolve="openResolve('batch')"
 			@batch-merge="openMergeDialog"
 			@clear-selection="selectedIds = []"
@@ -807,10 +846,12 @@ onMounted(async () => {
 			:edit-inc-saving="editIncSaving"
 			:edit-inc-form="editIncForm"
 			:create-form="createForm"
+			:snooze-mode="snoozeMode"
 			:snooze-form="snoozeForm"
 			:merge-form="mergeForm"
 			:resolve-mode="resolveMode"
 			:resolve-form="resolveForm"
+			:reassign-mode="reassignMode"
 			:reassign-form="reassignForm"
 			:edit-timeline-saving="editTimelineSaving"
 			@submit-edit-inc="submitEditIncident"
@@ -821,6 +862,8 @@ onMounted(async () => {
 			@submit-reassign="submitReassign"
 			@submit-edit-timeline="submitEditTimeline"
 		/>
+
+		<ShortcutHelpDialog v-model="shortcutHelpVisible" mode="incidents" />
 	</div>
 </template>
 

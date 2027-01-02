@@ -15,6 +15,7 @@ defineProps<{
 	createVisible: boolean;
 	createForm: { title: string; severity: string; description: string; team_id: number | null; assignee_id: number | null };
 	snoozeVisible: boolean;
+	snoozeMode: 'single' | 'batch';
 	snoozeForm: { minutes: number; comment: string };
 	mergeVisible: boolean;
 	mergeForm: { target_incident_id: number | null; comment: string };
@@ -22,6 +23,7 @@ defineProps<{
 	resolveMode: 'single' | 'batch';
 	resolveForm: { comment: string; sync_close_alerts: boolean };
 	reassignVisible: boolean;
+	reassignMode: 'single' | 'batch';
 	reassignForm: { assignee_id: number | null; team_id: number | null; comment: string };
 	editTimelineVisible: boolean;
 	editTimelineSaving: boolean;
@@ -166,7 +168,11 @@ const { t } = useI18n();
 
 		<el-dialog
 			:model-value="snoozeVisible"
-			:title="t('message.bubu.incidents.dialogs.snooze.title')"
+			:title="
+				snoozeMode === 'batch'
+					? t('message.bubu.workbench.batch.snoozeBatchTitle', { count: selectedIds.length })
+					: t('message.bubu.incidents.dialogs.snooze.title')
+			"
 			width="440px"
 			@update:model-value="(v) => emit('update:snoozeVisible', v)"
 		>
@@ -265,7 +271,11 @@ const { t } = useI18n();
 
 		<el-dialog
 			:model-value="reassignVisible"
-			:title="t('message.bubu.incidents.dialogs.reassign.title')"
+			:title="
+				reassignMode === 'batch'
+					? t('message.bubu.workbench.batch.reassignBatchTitle', { count: selectedIds.length })
+					: t('message.bubu.incidents.dialogs.reassign.title')
+			"
 			width="540px"
 			@update:model-value="(v) => emit('update:reassignVisible', v)"
 		>

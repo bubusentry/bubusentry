@@ -1,10 +1,17 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount } from 'vue';
+import { computed, onBeforeUnmount, ref } from 'vue';
 import { useI18n } from 'vue-i18n';
 
 const { t } = useI18n();
 
 const model = defineModel<string>({ default: '' });
+const inputRef = ref<{ focus?: () => void } | null>(null);
+
+function focus() {
+	inputRef.value?.focus?.();
+}
+
+defineExpose({ focus });
 
 const props = withDefaults(
 	defineProps<{
@@ -56,6 +63,7 @@ onBeforeUnmount(cancelTimer);
 
 <template>
 	<el-input
+		ref="inputRef"
 		v-model="model"
 		:placeholder="resolvedPlaceholder"
 		:size="size"

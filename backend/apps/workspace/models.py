@@ -166,3 +166,78 @@ class TeamMember(models.Model):
 
     def __str__(self) -> str:
         return f"{self.team_id}:{self.user_id}"
+
+
+class SavedViewPageType(models.TextChoices):
+    ALERTS = "alerts", "实时告警台"
+    INCIDENTS = "incidents", "故障响应台"
+
+
+class SavedViewScope(models.TextChoices):
+    PERSONAL = "personal", "个人视图"
+    WORKSPACE = "workspace", "空间共享视图"
+
+
+class SavedFilterView(models.Model):
+    """
+    Workspace-scoped saved filter view for Alerts or Incidents workbench (S20-03).
+    Supports personal (`VIEWER+`, owner-private) and workspace-shared (`ADMIN+` write, `VIEWER+` read) views.
+    Uses non-null `scope_owner_key` so UniqueConstraint behaves identically across PostgreSQL 15, MySQL 8, and SQLite.
+    """
+
+    workspace = models.ForeignKey(
+        Workspace,
+        on_delete=models.CASCADE,
+        related_name="saved_filter_views",
+        verbose_name="所属空间",
+    )
+    page_type = models.CharField(
+        max_length=16,
+        choices=SavedViewPageType.choices,
+        db_index=True,
+        verbose_name="所属页面",
+    )
+    scope = models.CharField(
+        max_length=16,
+        choices=SavedViewScope.choices,
+        default=SavedViewScope.PERSONAL,
+        db_index=True,
+        verbose_name="可见范围",
+    )
+    owner = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="saved_filter_views",
+        verbose_name="创建/归属人",
+    )
+    scope_owner_key = models.CharField(
+        max_length=32,
+        default="workspace",
+        verbose_name="作用域归属唯一键",
+    )
+    name = models.CharField(max_length=64, verbose_name="视图名称")
+    filters_json = models.JSONField(default=dict, blank=True, verbose_name="筛选条件配置")
+    is_pinned = models.BooleanField(default=False, db_index=True, verbose_name="是否置顶")
+    created_at = models.DateTimeField(auto_now_add=True, verbose_name="创建时间")
+    updated_at = models.DateTimeField(auto_now=True, verbose_name="更新时间")
+
+    class Meta:
+        db_table = "saved_filter_views"
+        verbose_name = "已保存筛选视图"
+        verbose_name_plural = verbose_name
+        ordering = ("-is_pinned", "scope", "name", "id")
+        constraints = [
+            models.UniqueConstraint(
+                fields=["workspace", "page_type", "scope", "scope_owner_key", "name"],
+                name="uq_saved_view_ws_page_scope_name",
+            ),
+        ]
+        indexes = [
+            models.Index(fields=["workspace", "page_type", "scope"], name="idx_sv_ws_page_scope"),
+            models.Index(fields=["workspace", "owner", "page_type"], name="idx_sv_ws_owner_page"),
+        ]
+
+    def __str__(self) -> str:
+        return f"SavedView({self.workspace_id}/{self.page_type}/{self.scope}:{self.name})"

@@ -477,6 +477,7 @@ class TestArchitectureGuardrails:
             "apps/pipeline/config_health.py",
             "apps/pipeline/config_health_loader.py",
             "apps/pipeline/config_health_views.py",
+            "apps/workspace/saved_views.py",
             "apps/workflows/graph.py",
             "apps/workflows/actions.py",
             "apps/aiops/engine.py",

@@ -32,6 +32,108 @@ const TIMELINE_EVENT_KEY_MAP: Record<string, string> = {
 	warroom_archived: 'message.bubu.incidents.timeline.events.warroomArchived',
 };
 
+export interface IncidentFilterState {
+	scope: string;
+	status: string;
+	severity: string;
+	search: string;
+	only_warroom: boolean;
+	team: number | null;
+	assignee: number | null;
+}
+
+function parsePositiveInt(val: any): number | null {
+	if (val === null || val === undefined || val === '' || typeof val === 'boolean') return null;
+	const n = Number(val);
+	return Number.isInteger(n) && n > 0 ? n : null;
+}
+
+export function buildIncidentSavedFilters(filters: IncidentFilterState) {
+	const out: Record<string, any> = {
+		scope: filters.scope,
+		status: filters.status === '' ? 'all' : filters.status,
+		severity: filters.severity,
+		search: filters.search.trim(),
+		only_warroom: filters.only_warroom,
+	};
+	if (filters.team) out.team = filters.team;
+	if (filters.assignee) out.assignee = filters.assignee;
+	return out;
+}
+
+export function applyIncidentSavedFilters(filters: IncidentFilterState, raw: Record<string, any>): string {
+	const sc = String(raw.scope || 'all');
+	filters.scope = ['mine', 'my_teams', 'unclaimed', 'all'].includes(sc) ? sc : 'all';
+	if (raw.status === 'all' || raw.status === '') {
+		filters.status = '';
+	} else if (typeof raw.status === 'string' && raw.status.trim()) {
+		filters.status = raw.status;
+	} else {
+		filters.status = 'triggered,acknowledged';
+	}
+	filters.severity = typeof raw.severity === 'string' ? raw.severity : '';
+	filters.search = typeof raw.search === 'string' ? raw.search : '';
+	filters.only_warroom = Boolean(raw.only_warroom);
+	filters.team = parsePositiveInt(raw.team);
+	filters.assignee = parsePositiveInt(raw.assignee);
+	return filters.scope;
+}
+
+export function buildIncidentListParams(filters: IncidentFilterState, page: number, pageSize: number): Record<string, any> {
+	const params: Record<string, any> = { page, page_size: pageSize };
+	if (filters.scope && filters.scope !== 'all') params.scope = filters.scope;
+	if (filters.status) params.status = filters.status;
+	if (filters.severity) params.severity = filters.severity;
+	if (filters.search.trim()) params.search = filters.search.trim();
+	if (filters.only_warroom) params.has_warroom = 'active';
+	if (filters.team) params.team = filters.team;
+	if (filters.assignee) params.assignee = filters.assignee;
+	return params;
+}
+
+export function getIncidentStreamBadge(status: string, t: (key: string) => string): { text: string; cls: string } {
+	if (status === 'connected') return { text: t('message.bubu.incidents.header.streamConnected'), cls: 'dot-live' };
+	if (status === 'reconnecting') return { text: t('message.bubu.incidents.header.streamReconnecting'), cls: 'dot-warn' };
+	if (status === 'connecting') return { text: t('message.bubu.incidents.header.streamConnecting'), cls: 'dot-warn' };
+	return { text: t('message.bubu.incidents.header.streamDisconnected'), cls: 'dot-off' };
+}
+
+export async function fetchAllWorkspacePages<T>(
+	fetcher: (page: number) => Promise<{ results?: T[]; next?: string | null } | null | undefined>,
+	maxPages = 50
+): Promise<T[]> {
+	const all: T[] = [];
+	let page = 1;
+	while (page <= maxPages) {
+		const res = await fetcher(page);
+		if (!res || !Array.isArray(res.results)) break;
+		all.push(...res.results);
+		if (!res.next || res.results.length === 0) break;
+		page += 1;
+	}
+	return all;
+}
+
+export function resolveIncidentShortcutTarget(opts: {
+	action: 'ack' | 'resolve' | 'snooze';
+	canHandle: boolean;
+	detailDrawerVisible: boolean;
+	activeIncident: { id: number; status: string } | null;
+	selectedIds: number[];
+}): 'single' | 'batch' | null {
+	if (!opts.canHandle) return null;
+	if (opts.detailDrawerVisible && opts.activeIncident) {
+		if (opts.action === 'ack') {
+			return opts.activeIncident.status === 'triggered' ? 'single' : null;
+		}
+		return opts.activeIncident.status !== 'resolved' ? 'single' : null;
+	}
+	if (!opts.detailDrawerVisible && opts.selectedIds.length > 0) {
+		return 'batch';
+	}
+	return null;
+}
+
 export function useIncidentActions(deps: {
 	t: (key: string, params?: Record<string, any>) => string;
 	router: Router;
@@ -72,6 +174,7 @@ export function useIncidentActions(deps: {
 	const resolveForm = reactive({ comment: '', sync_close_alerts: true });
 
 	const reassignVisible = ref(false);
+	const reassignMode = ref<'single' | 'batch'>('single');
 	const reassignForm = reactive({
 		assignee_id: null as number | null,
 		team_id: null as number | null,
@@ -88,6 +191,7 @@ export function useIncidentActions(deps: {
 	});
 
 	const snoozeVisible = ref(false);
+	const snoozeMode = ref<'single' | 'batch'>('single');
 	const snoozeForm = reactive({ minutes: 120, comment: '' });
 
 	const mergeVisible = ref(false);
@@ -209,18 +313,59 @@ export function useIncidentActions(deps: {
 	}
 
 	function openReassign(inc: IncidentItem) {
+		reassignMode.value = 'single';
 		reassignForm.assignee_id = inc.assignee;
 		reassignForm.team_id = inc.team;
 		reassignForm.comment = '';
 		reassignVisible.value = true;
 	}
 
+	function openBatchReassign() {
+		if (selectedIds.value.length === 0) return;
+		reassignMode.value = 'batch';
+		reassignForm.assignee_id = null;
+		reassignForm.team_id = null;
+		reassignForm.comment = '';
+		reassignVisible.value = true;
+	}
+
 	async function submitReassign() {
-		if (!activeIncident.value) return;
 		if (!reassignForm.assignee_id && !reassignForm.team_id) {
 			ElMessage.warning(t('message.bubu.incidents.messages.reassignTargetRequired'));
 			return;
 		}
+		if (reassignMode.value === 'batch') {
+			if (selectedIds.value.length === 0) return;
+			const res = await incidentApi.batchAction({
+				incident_ids: selectedIds.value,
+				action: 'reassign',
+				assignee_id: reassignForm.assignee_id,
+				team_id: reassignForm.team_id,
+				comment: reassignForm.comment.trim(),
+			});
+			reassignVisible.value = false;
+			if (res.skipped_count > 0 && res.processed_count > 0) {
+				ElMessage.warning(
+					t('message.bubu.workbench.batch.reassignPartial', {
+						processed: res.processed_count,
+						skipped: res.skipped_count,
+					})
+				);
+			} else if (res.skipped_count > 0) {
+				ElMessage.warning(t('message.bubu.workbench.batch.reassignAllSkipped', { skipped: res.skipped_count }));
+			} else if (res.processed_count === 0) {
+				ElMessage.warning(t('message.bubu.workbench.batch.reassignNoTarget'));
+			} else {
+				ElMessage.success(t('message.bubu.workbench.batch.reassignSuccess', { processed: res.processed_count }));
+			}
+			selectedIds.value = [];
+			await fetchIncidents(true);
+			if (activeIncident.value && res.processed_ids.includes(activeIncident.value.id)) {
+				await loadDetail(activeIncident.value.id);
+			}
+			return;
+		}
+		if (!activeIncident.value) return;
 		const updated = await incidentApi.reassign(activeIncident.value.id, {
 			assignee_id: reassignForm.assignee_id,
 			team_id: reassignForm.team_id,
@@ -355,13 +500,50 @@ export function useIncidentActions(deps: {
 		await Promise.all([fetchIncidents(true), loadDetail(created.id)]);
 	}
 
-	function openSnooze() {
+	function openSnooze(mode: 'single' | 'batch' = 'single') {
+		if (mode === 'batch' && selectedIds.value.length === 0) return;
+		snoozeMode.value = mode;
 		snoozeForm.minutes = 120;
 		snoozeForm.comment = '';
 		snoozeVisible.value = true;
 	}
 
 	async function submitSnooze() {
+		if (snoozeMode.value === 'batch') {
+			if (selectedIds.value.length === 0) return;
+			const res = await incidentApi.batchAction({
+				incident_ids: selectedIds.value,
+				action: 'snooze',
+				minutes: snoozeForm.minutes,
+				comment: snoozeForm.comment.trim(),
+			});
+			snoozeVisible.value = false;
+			if (res.skipped_count > 0 && res.processed_count > 0) {
+				ElMessage.warning(
+					t('message.bubu.workbench.batch.snoozePartial', {
+						processed: res.processed_count,
+						skipped: res.skipped_count,
+					})
+				);
+			} else if (res.skipped_count > 0) {
+				ElMessage.warning(t('message.bubu.workbench.batch.snoozeAllSkipped', { skipped: res.skipped_count }));
+			} else if (res.processed_count === 0) {
+				ElMessage.warning(t('message.bubu.workbench.batch.snoozeNoTarget'));
+			} else {
+				ElMessage.success(
+					t('message.bubu.workbench.batch.snoozeSuccess', {
+						processed: res.processed_count,
+						minutes: snoozeForm.minutes,
+					})
+				);
+			}
+			selectedIds.value = [];
+			await fetchIncidents(true);
+			if (activeIncident.value && res.processed_ids.includes(activeIncident.value.id)) {
+				await loadDetail(activeIncident.value.id);
+			}
+			return;
+		}
 		if (!activeIncident.value) return;
 		const updated = await incidentApi.snooze(activeIncident.value.id, {
 			minutes: snoozeForm.minutes,
@@ -429,7 +611,57 @@ export function useIncidentActions(deps: {
 		await Promise.all([fetchIncidents(true), loadDetail(merged.id)]);
 	}
 
+	function triggerIncidentShortcutAction(action: 'ack' | 'resolve' | 'snooze') {
+		const target = resolveIncidentShortcutTarget({
+			action,
+			canHandle: caps.value.can_handle,
+			detailDrawerVisible: detailDrawerVisible.value,
+			activeIncident: activeIncident.value,
+			selectedIds: selectedIds.value,
+		});
+		if (!target) return;
+		if (target === 'single') {
+			if (action === 'ack' && activeIncident.value) handleAck(activeIncident.value);
+			else if (action === 'resolve') openResolve('single');
+			else if (action === 'snooze') openSnooze('single');
+			return;
+		}
+		if (action === 'ack') batchAck();
+		else if (action === 'resolve') openResolve('batch');
+		else if (action === 'snooze') openSnooze('batch');
+	}
+
+	function handleIncidentTitleApplied(payload: { incident_id: number; incident_title: string }) {
+		const item = incidents.value.find((i) => i.id === payload.incident_id);
+		if (item) item.title = payload.incident_title;
+		if (activeIncident.value?.id === payload.incident_id) {
+			activeIncident.value.title = payload.incident_title;
+			loadDetail(payload.incident_id);
+		}
+	}
+
+	function markIncidentAiState(incidentId: number, adopted: boolean) {
+		const item = incidents.value.find((i) => i.id === incidentId);
+		if (item) {
+			item.has_ai_diagnosis = true;
+			if (adopted) item.has_ai_adopted = true;
+		}
+		if (activeIncident.value && activeIncident.value.id === incidentId) {
+			activeIncident.value.has_ai_diagnosis = true;
+			if (adopted) activeIncident.value.has_ai_adopted = true;
+		}
+	}
+
+	function handleIncidentAiAdopted(incidentId: number) {
+		markIncidentAiState(incidentId, true);
+		loadDetail(incidentId);
+	}
+
 	return {
+		handleIncidentTitleApplied,
+		markIncidentAiState,
+		handleIncidentAiAdopted,
+		triggerIncidentShortcutAction,
 		commentInput,
 		commentSubmitting,
 		postmortemGenerating,
@@ -437,10 +669,12 @@ export function useIncidentActions(deps: {
 		resolveMode,
 		resolveForm,
 		reassignVisible,
+		reassignMode,
 		reassignForm,
 		createVisible,
 		createForm,
 		snoozeVisible,
+		snoozeMode,
 		snoozeForm,
 		mergeVisible,
 		mergeForm,
@@ -462,6 +696,7 @@ export function useIncidentActions(deps: {
 		openOrGeneratePostmortem,
 		handleAck,
 		openReassign,
+		openBatchReassign,
 		submitReassign,
 		openResolve,
 		quickOpenResolve,

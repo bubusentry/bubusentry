@@ -15,6 +15,8 @@ const emit = defineEmits<{
 	(e: 'set-scope', next: IncidentScope): void;
 	(e: 'view-related-alerts'): void;
 	(e: 'batch-ack'): void;
+	(e: 'batch-snooze'): void;
+	(e: 'batch-reassign'): void;
 	(e: 'batch-resolve'): void;
 	(e: 'batch-merge'): void;
 	(e: 'clear-selection'): void;
@@ -84,6 +86,12 @@ const { t } = useI18n();
 			<div class="batch-actions">
 				<el-button size="small" type="warning" @click="emit('batch-ack')">
 					{{ t('message.bubu.incidents.batch.ack') }}
+				</el-button>
+				<el-button size="small" @click="emit('batch-snooze')">
+					{{ t('message.bubu.workbench.batch.snoozeBtn') }}
+				</el-button>
+				<el-button size="small" @click="emit('batch-reassign')">
+					{{ t('message.bubu.workbench.batch.reassignBtn') }}
 				</el-button>
 				<el-button size="small" type="success" @click="emit('batch-resolve')">
 					{{ t('message.bubu.incidents.batch.resolve') }}

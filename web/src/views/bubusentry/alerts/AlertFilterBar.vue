@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { ref } from 'vue';
 import { useI18n } from 'vue-i18n';
 import type { IntegrationItem } from '/@/api/bubusentry/integration';
 import TableSearchInput from '/@/components/bubusentry/TableSearchInput.vue';
@@ -44,11 +45,19 @@ const emit = defineEmits<{
 }>();
 
 const { t } = useI18n();
+const searchInputRef = ref<InstanceType<typeof TableSearchInput> | null>(null);
+
+function focusSearch() {
+	searchInputRef.value?.focus?.();
+}
+
+defineExpose({ focusSearch });
 </script>
 
 <template>
 	<section class="filter-bar">
 		<TableSearchInput
+			ref="searchInputRef"
 			:model-value="searchText"
 			size="small"
 			:placeholder="t('message.bubu.alerts.filters.searchPlaceholder')"

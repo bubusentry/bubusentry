@@ -7256,9 +7256,375 @@ async function testSprint2002ConfigHealthCheck() {
 	assert.equal(notifIndexSrc.includes('@profile-updated='), true, 'S20-H04: notifications/index.vue must refresh health banner on profile-updated');
 }
 
+async function testSprint2003WorkbenchSpeedPolish() {
+	const vue = require('vue');
+	const { parse: parseSfc, compileScript } = require('@vue/compiler-sfc');
+	const zhSrc = fs.readFileSync(path.join(repoRoot, 'web/src/i18n/pages/bubusentry/workbench/zh-cn.ts'), 'utf8');
+	const enSrc = fs.readFileSync(path.join(repoRoot, 'web/src/i18n/pages/bubusentry/workbench/en.ts'), 'utf8');
+	const loadTsObj = (src) => {
+		const js = esbuild.transformSync(src, { loader: 'ts', format: 'cjs' }).code;
+		const mod = { exports: {} };
+		new Function('module', 'exports', js)(mod, mod.exports);
+		return mod.exports.default;
+	};
+	const flatten = (obj, prefix = '') => {
+		const out = {};
+		for (const [k, v] of Object.entries(obj || {})) {
+			const nk = prefix ? `${prefix}.${k}` : k;
+			if (v && typeof v === 'object' && !Array.isArray(v)) Object.assign(out, flatten(v, nk));
+			else out[nk] = String(v);
+		}
+		return out;
+	};
+	const zhFlat = flatten(loadTsObj(zhSrc).bubu.workbench);
+	const enFlat = flatten(loadTsObj(enSrc).bubu.workbench);
+	assert.deepEqual(Object.keys(zhFlat).sort(), Object.keys(enFlat).sort(), 'workbench zh-cn and en i18n keys must match 100%');
+	for (const k of Object.keys(zhFlat)) {
+		const zhVars = [...zhFlat[k].matchAll(/\{(\w+)\}/g)].map((m) => m[1]).sort();
+		const enVars = [...enFlat[k].matchAll(/\{(\w+)\}/g)].map((m) => m[1]).sort();
+		assert.deepEqual(zhVars, enVars, `workbench i18n interpolation vars mismatch on key: ${k}`);
+		assert.equal(/[\u4e00-\u9fff]/.test(enFlat[k]), false, `workbench en key ${k} must not contain Chinese`);
+	}
+
+	for (const rel of [
+		'web/src/components/bubusentry/SavedViewsBar.vue',
+		'web/src/components/bubusentry/ShortcutHelpDialog.vue',
+		'web/src/composables/useWorkbenchShortcuts.ts',
+	]) {
+		const src = fs.readFileSync(path.join(repoRoot, rel), 'utf8');
+		const stripped = src.replace(/<!--[\s\S]*?-->/g, '').replace(/\/\*[\s\S]*?\*\//g, '').replace(/\/\/.*$/gm, '');
+		assert.equal(/[\u4e00-\u9fff]/.test(stripped), false, `${rel} must have zero hardcoded Chinese`);
+		assert.equal(/\bisEn\s*\?/.test(stripped), false, `${rel} must not use isEn ? ternaries`);
+		assert.equal(src.split('\n').length <= 800, true, `${rel} must stay <= 800 lines`);
+	}
+
+	// Verify API paths
+	const wsApiSrc = fs.readFileSync(path.join(repoRoot, 'web/src/api/bubusentry/workspace.ts'), 'utf8');
+	assert.equal(wsApiSrc.includes("'/api/v1/workspaces/saved-views/'"), true, 'savedViewApi must call /api/v1/workspaces/saved-views/');
+
+	// Behavioral test of useWorkbenchShortcuts input/modal/IME/KeepAlive guards
+	const scJs = esbuild.transformSync(
+		fs.readFileSync(path.join(repoRoot, 'web/src/composables/useWorkbenchShortcuts.ts'), 'utf8'),
+		{ loader: 'ts', format: 'cjs' }
+	).code;
+	const scMod = { exports: {} };
+	new Function('require', 'module', 'exports', scJs)(
+		(id) => (id === 'vue' ? vue : {}),
+		scMod,
+		scMod.exports
+	);
+	const { shouldIgnoreWorkbenchShortcut, isEditableEventTarget, hasBlockingModalOpen } = scMod.exports;
+	assert.equal(isEditableEventTarget({ tagName: 'INPUT' }), true, 'INPUT must suppress shortcuts');
+	assert.equal(isEditableEventTarget({ tagName: 'TEXTAREA' }), true, 'TEXTAREA must suppress shortcuts');
+	assert.equal(isEditableEventTarget({ tagName: 'DIV', isContentEditable: true }), true, 'contenteditable must suppress shortcuts');
+	assert.equal(isEditableEventTarget({ tagName: 'BODY', isContentEditable: false }), false, 'BODY allows shortcuts');
+	assert.equal(
+		shouldIgnoreWorkbenchShortcut({ isComposing: true, defaultPrevented: false, ctrlKey: false, metaKey: false, altKey: false, target: { tagName: 'BODY' } }),
+		true,
+		'IME composing must suppress shortcuts'
+	);
+	assert.equal(
+		shouldIgnoreWorkbenchShortcut({ isComposing: false, defaultPrevented: false, ctrlKey: true, metaKey: false, altKey: false, target: { tagName: 'BODY' } }),
+		true,
+		'Ctrl modifier must suppress shortcuts'
+	);
+
+	// R03: Secondary <el-drawer> (e.g. PipelineSimulatorDrawer) must block shortcuts while primary FocusDetailDrawer does not
+	const prevDocument = globalThis.document;
+	const prevWindow = globalThis.window;
+	try {
+		const makeOverlayNode = (display) => ({
+			style: { display },
+			closest: () => ({ style: { display } }),
+		});
+		globalThis.window = { getComputedStyle: (el) => ({ display: el?.style?.display || 'block', visibility: 'visible' }) };
+		globalThis.document = {
+			querySelectorAll: (sel) => {
+				assert.equal(sel.includes('.el-drawer:not(.ah-focus-drawer)'), true, 'selector must check secondary drawers');
+				return [makeOverlayNode('block')];
+			},
+		};
+		assert.equal(hasBlockingModalOpen(), true, 'Visible secondary drawer must block shortcuts');
+		assert.equal(
+			shouldIgnoreWorkbenchShortcut({ isComposing: false, defaultPrevented: false, ctrlKey: false, metaKey: false, altKey: false, target: { tagName: 'BODY' } }),
+			true,
+			'Shortcuts must be ignored while secondary drawer is open'
+		);
+		globalThis.document = {
+			querySelectorAll: () => [makeOverlayNode('none')],
+		};
+		assert.equal(hasBlockingModalOpen(), false, 'Hidden secondary drawer must not block shortcuts');
+		assert.equal(
+			shouldIgnoreWorkbenchShortcut(
+				{ isComposing: false, defaultPrevented: false, ctrlKey: false, metaKey: false, altKey: false, target: { tagName: 'BODY' } },
+				false,
+				() => true
+			),
+			true,
+			'isBlocked callback must suppress shortcuts'
+		);
+	} finally {
+		globalThis.document = prevDocument;
+		globalThis.window = prevWindow;
+	}
+
+	// R01 & R02: Execute real pure helpers from useIncidentActions.ts and useAlertActions.ts
+	const loadTsHelpers = (relPath) => {
+		const js = esbuild.transformSync(fs.readFileSync(path.join(repoRoot, relPath), 'utf8'), { loader: 'ts', format: 'cjs' }).code;
+		const mod = { exports: {} };
+		new Function('require', 'module', 'exports', js)((id) => (id === 'vue' ? vue : {}), mod, mod.exports);
+		return mod.exports;
+	};
+	const incActionsMod = loadTsHelpers('web/src/views/bubusentry/incidents/useIncidentActions.ts');
+	const alertActionsMod = loadTsHelpers('web/src/views/bubusentry/alerts/useAlertActions.ts');
+
+	// R01 Incidents: closed drawer + stale activeIncident + empty selection -> strictly silent!
+	assert.equal(
+		incActionsMod.resolveIncidentShortcutTarget({
+			action: 'ack',
+			canHandle: true,
+			detailDrawerVisible: false,
+			activeIncident: { id: 1, status: 'triggered' },
+			selectedIds: [],
+		}),
+		null,
+		'Closed incident drawer with stale activeIncident must stay silent on ack'
+	);
+	// R01 Incidents: closed drawer + checked items -> batch action!
+	assert.equal(
+		incActionsMod.resolveIncidentShortcutTarget({
+			action: 'snooze',
+			canHandle: true,
+			detailDrawerVisible: false,
+			activeIncident: { id: 1, status: 'triggered' },
+			selectedIds: [5, 6],
+		}),
+		'batch',
+		'Closed incident drawer with checked rows must trigger batch action'
+	);
+	// R01 Incidents: open drawer on already-acked incident + checked rows -> silent on ack (no bleed to background)
+	assert.equal(
+		incActionsMod.resolveIncidentShortcutTarget({
+			action: 'ack',
+			canHandle: true,
+			detailDrawerVisible: true,
+			activeIncident: { id: 1, status: 'acknowledged' },
+			selectedIds: [5],
+		}),
+		null,
+		'Open drawer on acknowledged incident must not bleed ack to background selection'
+	);
+	// R01 Incidents: open drawer on triggered incident -> single action
+	assert.equal(
+		incActionsMod.resolveIncidentShortcutTarget({
+			action: 'ack',
+			canHandle: true,
+			detailDrawerVisible: true,
+			activeIncident: { id: 1, status: 'triggered' },
+			selectedIds: [5],
+		}),
+		'single',
+		'Open drawer on triggered incident must target single incident'
+	);
+
+	// R01 Alerts: closed drawer + stale selectedAlert + no checked -> []
+	assert.deepEqual(
+		alertActionsMod.resolveAlertShortcutTargetIds({
+			canHandle: true,
+			detailDrawerVisible: false,
+			selectedAlert: { id: 10, handling_status: 'unhandled' },
+			checkedAlertIds: [],
+			alerts: [{ id: 10, handling_status: 'unhandled' }],
+		}),
+		[],
+		'Closed alert drawer with stale selectedAlert must stay silent'
+	);
+	// R01 Alerts: closed drawer + checked items (filters out already closed alerts)
+	assert.deepEqual(
+		alertActionsMod.resolveAlertShortcutTargetIds({
+			canHandle: true,
+			detailDrawerVisible: false,
+			selectedAlert: { id: 10, handling_status: 'unhandled' },
+			checkedAlertIds: [11, 12],
+			alerts: [
+				{ id: 11, handling_status: 'unhandled' },
+				{ id: 12, handling_status: 'closed' },
+			],
+		}),
+		[11],
+		'Closed alert drawer with checked rows must target open checked alerts'
+	);
+	// R01 Alerts: open drawer on open alert -> [selectedAlert.id]
+	assert.deepEqual(
+		alertActionsMod.resolveAlertShortcutTargetIds({
+			canHandle: true,
+			detailDrawerVisible: true,
+			selectedAlert: { id: 10, handling_status: 'processing' },
+			checkedAlertIds: [11, 12],
+			alerts: [{ id: 10, handling_status: 'processing' }],
+		}),
+		[10],
+		'Open alert drawer must target open drawer alert'
+	);
+
+	// R02 & R05: Incidents "all statuses" + team/assignee round-trip and list query params
+	const builtAll = incActionsMod.buildIncidentSavedFilters({
+		scope: 'all',
+		status: '',
+		severity: '',
+		search: '',
+		only_warroom: false,
+		team: 8,
+		assignee: 17,
+	});
+	assert.equal(builtAll.status, 'all', 'All statuses ("") must serialize as "all"');
+	assert.deepEqual([builtAll.team, builtAll.assignee], [8, 17], 'Incident saved filters must preserve team & assignee');
+	const restoredAll = { scope: 'mine', status: 'triggered,acknowledged', severity: 'P0', search: 'x', only_warroom: true, team: null, assignee: null };
+	incActionsMod.applyIncidentSavedFilters(restoredAll, builtAll);
+	assert.equal(restoredAll.status, '', 'Restoring "all" saved status must yield "" (All statuses)');
+	assert.deepEqual([restoredAll.team, restoredAll.assignee], [8, 17], 'Restoring incident view must keep team & assignee');
+	const listParams = incActionsMod.buildIncidentListParams(restoredAll, 1, 30);
+	assert.deepEqual([listParams.team, listParams.assignee], [8, 17], 'Incident list params must include team & assignee');
+	const restoredDefault = { scope: 'all', status: '', severity: '', search: '', only_warroom: false, team: 8, assignee: 17 };
+	incActionsMod.applyIncidentSavedFilters(restoredDefault, { scope: 'mine' });
+	assert.equal(restoredDefault.status, 'triggered,acknowledged', 'Omitted status defaults to active statuses');
+	assert.deepEqual([restoredDefault.team, restoredDefault.assignee], [null, null], 'Omitted team/assignee reset to null');
+
+	// R04: fetchAllWorkspacePages follows pagination past 20 items
+	const pagedItems = await incActionsMod.fetchAllWorkspacePages(async (page) => ({
+		results: page === 1 ? Array.from({ length: 20 }, (_, i) => i + 1) : [21],
+		next: page === 1 ? '?page=2' : null,
+	}));
+	assert.equal(pagedItems.length, 21, 'fetchAllWorkspacePages must load all paginated workspace members/teams');
+
+	// R05 (Alerts): timeRange starts_from/ends_at round-trip
+	const alertFiltersMod = loadTsHelpers('web/src/views/bubusentry/alerts/useAlertFilters.ts');
+	const checkedIdsRef = vue.ref([99]);
+	const af = alertFiltersMod.useAlertFilters({
+		t: (k) => k,
+		route: { query: {} },
+		router: { replace() {} },
+		alertPageSize: 20,
+		checkedAlertIds: checkedIdsRef,
+		selectedLabels: vue.ref([]),
+		applyFilters: () => {},
+	});
+	af.timeRange.value = [new Date('2026-12-20T02:00:00.000Z'), new Date('2026-12-20T03:00:00.000Z')];
+	assert.deepEqual(checkedIdsRef.value, [], 'Manual filter change must clear stale checkedAlertIds');
+	const snapWithTime = af.savedFiltersSnapshot.value;
+	assert.equal(snapWithTime.starts_from, '2026-12-20T02:00:00.000Z');
+	assert.equal(snapWithTime.ends_at, '2026-12-20T03:00:00.000Z');
+	af.timeRange.value = null;
+	af.applySavedViewFilters(snapWithTime);
+	assert.equal(af.timeRange.value?.[0]?.toISOString(), '2026-12-20T02:00:00.000Z');
+	assert.equal(af.timeRange.value?.[1]?.toISOString(), '2026-12-20T03:00:00.000Z');
+
+	// Behavioral mount test of SavedViewsBar: race guard on workspace switch + VIEWER personal create + apply
+	const compileLocal = (relPath, mocks) => {
+		const raw = fs.readFileSync(path.join(repoRoot, relPath), 'utf8');
+		const { descriptor } = parseSfc(raw, { filename: relPath });
+		const compiled = compileScript(descriptor, { id: relPath });
+		const js = esbuild.transformSync(compiled.content, { loader: 'ts', format: 'cjs' }).code;
+		const mod = { exports: {} };
+		new Function('require', 'module', 'exports', js)(
+			(id) => {
+				if (id in mocks) return mocks[id];
+				throw new Error(`Unexpected import ${id} in ${relPath}`);
+			},
+			mod,
+			mod.exports
+		);
+		const comp = mod.exports.default || mod.exports;
+		comp.render = () => vue.h('div');
+		return comp;
+	};
+	const wsState = vue.reactive({ activeWorkspaceId: 1 });
+	const ws1Req = deferred();
+	const ws2Req = deferred();
+	const iconsProxy = new Proxy({}, { get: () => vue.defineComponent({ render: () => vue.h('span') }) });
+	const svComp = compileLocal('web/src/components/bubusentry/SavedViewsBar.vue', {
+		vue,
+		'vue-i18n': { useI18n: () => ({ t: (k) => k }) },
+		'element-plus': { ElMessage: { success() {}, warning() {} }, ElMessageBox: { confirm: async () => {} } },
+		'@element-plus/icons-vue': iconsProxy,
+		'/@/stores/workspace': { useWorkspaceStore: () => wsState },
+		'/@/api/bubusentry/workspace': {
+			savedViewApi: {
+				list: () => (wsState.activeWorkspaceId === 1 ? ws1Req.promise : ws2Req.promise),
+				create: async (d) => ({ id: 99, workspace: wsState.activeWorkspaceId, can_edit: true, ...d }),
+				update: async (id, d) => ({ id, ...d }),
+				remove: async () => {},
+			},
+		},
+	});
+	let exposed = null;
+	const root = vue.defineComponent({
+		setup() {
+			const r = vue.ref(null);
+			vue.onMounted(() => {
+				exposed = r.value;
+			});
+			return () =>
+				vue.h(svComp, {
+					ref: r,
+					pageType: 'incidents',
+					canManageWorkspace: false,
+					currentFilters: { scope: 'mine' },
+					activeViewId: null,
+				});
+		},
+	});
+	const renderer = vue.createRenderer({
+		patchProp() {},
+		insert() {},
+		remove() {},
+		createElement: () => ({}),
+		createText: () => ({}),
+		createComment: () => ({}),
+		setText() {},
+		setElementText() {},
+		parentNode: () => null,
+		nextSibling: () => null,
+	});
+	const app = renderer.createApp(root);
+	app.mount({});
+	wsState.activeWorkspaceId = 2;
+	await vue.nextTick();
+	ws2Req.resolve([{ id: 20, name: 'WS2 View', scope: 'workspace', filters_json: {}, can_edit: false, is_pinned: false }]);
+	await new Promise((r) => setTimeout(r, 15));
+	assert.equal(exposed.views.length, 1);
+	assert.equal(exposed.views[0].name, 'WS2 View');
+	// Late WS1 response must be discarded!
+	ws1Req.resolve([{ id: 10, name: 'Stale WS1 View', scope: 'personal', filters_json: {}, can_edit: true, is_pinned: false }]);
+	await new Promise((r) => setTimeout(r, 15));
+	assert.equal(exposed.views[0].name, 'WS2 View', 'Late WS1 SavedViews response must not overwrite WS2');
+	app.unmount();
+
+	// Verify page wiring + R04 filter-reset & zero-hit guard wiring
+	const scopeBarSrc = fs.readFileSync(path.join(repoRoot, 'web/src/views/bubusentry/incidents/IncidentScopeBar.vue'), 'utf8');
+	const incSrc = fs.readFileSync(path.join(repoRoot, 'web/src/views/bubusentry/incidents/index.vue'), 'utf8');
+	const alertSrc = fs.readFileSync(path.join(repoRoot, 'web/src/views/bubusentry/alerts/index.vue'), 'utf8');
+	const alertFilterSrc = fs.readFileSync(path.join(repoRoot, 'web/src/views/bubusentry/alerts/useAlertFilters.ts'), 'utf8');
+	const incActionSrc = fs.readFileSync(path.join(repoRoot, 'web/src/views/bubusentry/incidents/useIncidentActions.ts'), 'utf8');
+	assert.equal(scopeBarSrc.includes("emit('batch-snooze')"), true, 'IncidentScopeBar must emit batch-snooze');
+	assert.equal(scopeBarSrc.includes("emit('batch-reassign')"), true, 'IncidentScopeBar must emit batch-reassign');
+	assert.equal(incSrc.includes('<SavedViewsBar'), true, 'incidents/index.vue must mount SavedViewsBar');
+	assert.equal(incSrc.includes('<ShortcutHelpDialog'), true, 'incidents/index.vue must mount ShortcutHelpDialog');
+	assert.equal(incSrc.includes("triggerIncidentShortcutAction('ack')"), true, 'incidents/index.vue must route shortcuts through triggerIncidentShortcutAction');
+	assert.equal(alertSrc.includes('<SavedViewsBar'), true, 'alerts/index.vue must mount SavedViewsBar');
+	assert.equal(alertSrc.includes('<ShortcutHelpDialog'), true, 'alerts/index.vue must mount ShortcutHelpDialog');
+	assert.equal(alertSrc.includes("triggerAlertShortcutAction('process')"), true, 'alerts/index.vue must route shortcuts through triggerAlertShortcutAction');
+	assert.equal(incSrc.includes('selectedIds.value = selectedIds.value.filter((id) => visibleIds.has(id))'), true, 'incidents/index.vue must prune hidden selectedIds on list replacement');
+	assert.equal(incSrc.includes('if (!isAppend) loading.value = false;'), true, 'incidents/index.vue must clear loading when a silent fetch supersedes visible fetch');
+	assert.equal(alertFilterSrc.includes('activeSavedViewId.value = null'), true, 'useAlertFilters must clear activeSavedViewId on reset/manual edit');
+	assert.equal(incActionSrc.includes('workbench.batch.snoozeNoTarget'), true, 'useIncidentActions must handle zero-hit snooze');
+	assert.equal(incActionSrc.includes('workbench.batch.reassignNoTarget'), true, 'useIncidentActions must handle zero-hit reassign');
+}
+
 await testSprint1907PolicyUiAndCardReceipts();
 await testSprint2001PipelineSimulatorDrawer();
 await testSprint2002ConfigHealthCheck();
+await testSprint2003WorkbenchSpeedPolish();
 console.log('ALL FRONTEND R4 BEHAVIOR TESTS PASSED');
 console.log('ALL FRONTEND R5 BEHAVIOR TESTS PASSED');
 console.log('ALL FRONTEND R6 BEHAVIOR TESTS PASSED');
@@ -7283,3 +7649,4 @@ console.log('ALL FRONTEND MULTI-RESOLUTION RESPONSIVE & CATALOG COLLAPSE TESTS P
 console.log('ALL FRONTEND SPRINT 19-07 POLICY UI & CARD RECEIPTS TESTS PASSED');
 console.log('ALL FRONTEND SPRINT 20-01 PIPELINE SIMULATOR TESTS PASSED');
 console.log('ALL FRONTEND SPRINT 20-02 CONFIG HEALTH CHECK TESTS PASSED');
+console.log('ALL FRONTEND SPRINT 20-03 WORKBENCH SPEED POLISH TESTS PASSED');

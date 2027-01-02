@@ -51,7 +51,7 @@ from .commands import (
     ack_incident,
     add_incident_comment,
     attach_alerts_to_incident,
-    batch_execute_incident_action,
+    batch_execute_incident_action_detailed,
     create_manual_incident,
     edit_incident_timeline,
     merge_incidents,
@@ -559,22 +559,29 @@ class IncidentViewSet(
         page = paginator.paginate_queryset(qs, request, view=self)
         return paginator.get_paginated_response(AlertSerializer(page, many=True).data)
 
-    @extend_schema(summary="批量认领或批量解决故障单", request=IncidentBatchActionSerializer)
+    @extend_schema(summary="批量认领、解决、暂缓或转派故障单", request=IncidentBatchActionSerializer)
     @action(detail=False, methods=["post"], url_path="batch-action")
     def batch_action(self, request):
-        ser = IncidentBatchActionSerializer(data=request.data)
+        workspace_id = self.get_active_workspace_id()
+        ser = IncidentBatchActionSerializer(
+            data=request.data,
+            context={"request": request, "workspace_id": workspace_id},
+        )
         ser.is_valid(raise_exception=True)
         data = ser.validated_data
 
         incidents = list(self.get_queryset().filter(id__in=data["incident_ids"]))
-        processed_ids = batch_execute_incident_action(
+        result = batch_execute_incident_action_detailed(
             incidents,
             actor=request.user,
             action=data["action"],
             comment=data["comment"],
             sync_close_alerts=data["sync_close_alerts"],
+            minutes=data.get("minutes") or 120,
+            assignee=data.get("assignee"),
+            team=data.get("team"),
         )
-        return Response({"processed_count": len(processed_ids), "incident_ids": processed_ids})
+        return Response(result)
 
     @extend_schema(summary="查询当前故障单关联的依赖拓扑子图与疑似根因上游节点")
     @action(detail=True, methods=["get"], url_path="topology")

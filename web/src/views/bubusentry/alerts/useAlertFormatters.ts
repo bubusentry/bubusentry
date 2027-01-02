@@ -69,6 +69,15 @@ export function highestSeverityOf(items: AlertItem[]): string {
 	return best;
 }
 
+export function extractAvailableGroupKeys(facets: Array<{ label_key?: string }>, alerts: AlertItem[]): string[] {
+	const set = new Set<string>();
+	for (const f of facets) if (f.label_key) set.add(f.label_key);
+	for (const a of alerts) {
+		for (const k of Object.keys(a.labels_json || {})) if (k) set.add(k);
+	}
+	return Array.from(set).sort();
+}
+
 export function buildAlertGroups(
 	alerts: AlertItem[],
 	groupByKey: string,
