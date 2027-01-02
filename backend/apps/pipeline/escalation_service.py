@@ -24,6 +24,7 @@ from apps.incidents.models import (
     TimelineActorType,
     TimelineEventType,
 )
+from apps.incidents.routing_decision import resolve_escalation_step_channel_ids
 from apps.notifications.dispatcher import (
     build_incident_notification_context,
     dispatch_channel_notification as _real_dispatch_channel_notification,
@@ -277,16 +278,7 @@ def execute_escalation_step_impl(
         incident.assignee = recipients[0]
         assignee_changed = True
 
-    channel_ids = list(step.notify_channel_ids or [])
-    if step.schedule and step.schedule.notify_channel_ids:
-        channel_ids.extend(step.schedule.notify_channel_ids)
-    if (
-        step_order == 1
-        and incident.routing_rule
-        and incident.routing_rule.is_active
-        and incident.routing_rule.notify_channel_ids
-    ):
-        channel_ids.extend(incident.routing_rule.notify_channel_ids)
+    channel_ids = resolve_escalation_step_channel_ids(step, routing_rule=incident.routing_rule)
     channels = list(
         NotificationChannel.objects.filter(
             workspace_id=incident.workspace_id, id__in=set(channel_ids), is_active=True

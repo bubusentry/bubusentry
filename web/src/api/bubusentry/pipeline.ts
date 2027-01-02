@@ -146,10 +146,56 @@ export interface PipelineSimulateResponse {
 	events: SimulatedEventResult[];
 }
 
+export type ConfigHealthDomain = 'routing' | 'oncall' | 'notifications' | 'integrations';
+export type ConfigHealthSeverity = 'critical' | 'warning';
+
+export interface ConfigHealthIssue {
+	id: string;
+	check: string;
+	domain: ConfigHealthDomain;
+	severity: ConfigHealthSeverity;
+	code: string;
+	resource_type: string;
+	resource_id: number;
+	resource_name: string;
+	route_path: string;
+	route_query: Record<string, string>;
+	details: Record<string, any>;
+	message: string;
+}
+
+export interface ConfigHealthDomainCounts {
+	critical: number;
+	warning: number;
+	total: number;
+}
+
+export interface ConfigHealthResponse {
+	workspace_id: number;
+	filtered_domain: ConfigHealthDomain | null;
+	checked_at: string;
+	duration_ms: number;
+	healthy: boolean;
+	summary: {
+		critical: number;
+		warning: number;
+		total: number;
+		by_domain: Record<ConfigHealthDomain, ConfigHealthDomainCounts>;
+	};
+	checks: Record<string, { checked: number; critical: number; warning: number }>;
+	issues: ConfigHealthIssue[];
+}
+
 export const pipelineApi = {
 	simulate(data: PipelineSimulateRequest) {
 		return bubuClient.post<any, PipelineSimulateResponse>('/api/v1/pipeline/simulate/', data, {
 			timeout: 30000,
+		});
+	},
+	configHealth(domain?: ConfigHealthDomain) {
+		return bubuClient.get<any, ConfigHealthResponse>('/api/v1/pipeline/config-health/', {
+			params: domain ? { domain } : undefined,
+			timeout: 20000,
 		});
 	},
 };

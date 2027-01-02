@@ -28,6 +28,7 @@ import {
 import { useWorkspaceStore } from '/@/stores/workspace';
 import RoutingRuleDialog from './RoutingRuleDialog.vue';
 import RoutingReplayDrawer from './RoutingReplayDrawer.vue';
+import ConfigHealthBanner from '/@/components/bubusentry/ConfigHealthBanner.vue';
 import PipelineSimulatorDrawer from '/@/components/bubusentry/PipelineSimulatorDrawer.vue';
 
 const { t } = useI18n();
@@ -54,6 +55,7 @@ const topologyGraphs = ref<TopologyGraphItem[]>([]);
 const ruleDialogRef = ref<InstanceType<typeof RoutingRuleDialog> | null>(null);
 const replayDrawerRef = ref<InstanceType<typeof RoutingReplayDrawer> | null>(null);
 const simulatorDrawerRef = ref<InstanceType<typeof PipelineSimulatorDrawer> | null>(null);
+const healthBannerRef = ref<InstanceType<typeof ConfigHealthBanner> | null>(null);
 
 const targetTypeLabel = computed<Record<string, string>>(() => ({
 	escalation_policy: t('message.bubu.routing.targetTypeEscalationPolicy'),
@@ -137,9 +139,15 @@ async function fetchAll(resetPage = false) {
 	}
 }
 
+async function handleRuleSaved() {
+	await fetchAll();
+	healthBannerRef.value?.refresh?.();
+}
+
 async function toggleActive(row: RoutingRuleItem) {
 	await routingApi.update(row.id, { is_active: row.is_active });
 	ElMessage.success(row.is_active ? t('message.bubu.routing.ruleEnabled') : t('message.bubu.routing.ruleDisabled'));
+	healthBannerRef.value?.refresh?.();
 }
 
 async function removeRule(row: RoutingRuleItem) {
@@ -151,6 +159,7 @@ async function removeRule(row: RoutingRuleItem) {
 	await routingApi.remove(row.id);
 	ElMessage.success(t('message.bubu.domain.feedback.deleteSuccess'));
 	await fetchAll();
+	healthBannerRef.value?.refresh?.();
 }
 
 watch(
@@ -186,6 +195,8 @@ onMounted(async () => {
 				</el-button>
 			</div>
 		</header>
+
+		<ConfigHealthBanner ref="healthBannerRef" domain="routing" :can-configure="canConfigure" />
 
 		<el-alert
 			v-if="!loading && rulesTotal === 0 && !searchQuery.trim()"
@@ -339,7 +350,7 @@ onMounted(async () => {
 			:org-roles="orgRoles"
 			:org-users="orgUsers"
 			:topology-graphs="topologyGraphs"
-			@saved="fetchAll()"
+			@saved="handleRuleSaved"
 			@replay-draft="(draft) => replayDrawerRef?.open(draft)"
 		/>
 

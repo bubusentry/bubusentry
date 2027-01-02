@@ -823,12 +823,15 @@ class ChannelGatewayState(models.Model):
         verbose_name = "长连接网关状态"
         verbose_name_plural = verbose_name
 
-    def is_online(self, max_stale_seconds: int = 90) -> bool:
+    def is_online(self, max_stale_seconds: int = 90, *, at_time=None) -> bool:
         from django.utils import timezone
 
         if self.status != GatewayConnectionStatus.CONNECTED or not self.last_heartbeat_at:
             return False
-        return (timezone.now() - self.last_heartbeat_at).total_seconds() <= max_stale_seconds
+        ref_now = at_time or timezone.now()
+        if timezone.is_naive(ref_now):
+            ref_now = timezone.make_aware(ref_now, timezone.get_current_timezone())
+        return (ref_now - self.last_heartbeat_at).total_seconds() <= max_stale_seconds
 
     def __str__(self) -> str:
         return f"GatewayState(channel={self.channel_id}, status={self.status})"

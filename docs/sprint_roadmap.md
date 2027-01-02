@@ -469,16 +469,16 @@
   - 后端策略与回执可见性（零数据库迁移）：在 `apps/workspace/commands.py` 与 `WorkspaceViewSet` 新增 `GET/PATCH /api/v1/workspaces/{id}/im-collab-policy/`（复用 `resolve_card_policy` / `resolve_warroom_policy` 统一严格校验，`VIEWER+` 只读、`ADMIN+` 原子写）；在 `card_sync.py` 沉淀白名单投影 `serialize_incident_card_receipts`（严禁泄露 `meta` / 企微 `response_code`），扩展 `GET /api/v1/incidents/{id}/warroom/` 返回 `scheduled_archive_at` 与 `card_receipts`，并新增 `POST /api/v1/incidents/{id}/warroom/sync-cards/`（`MEMBER+` 手动刷卡入口）。
   - 前端模块化落地与全双语守卫：新增独立子组件 `WorkspaceImCollabPolicyCard.vue`（挂于「协作空间 → 策略」Tab，支持增量 PATCH、零改动跳过、加载双拦截与空间切换代次锁）及 `IncidentCardReceiptsPanel.vue`（挂于故障抽屉作战室 Tab，展示各渠道卡片同步状态/跳过与失败原因及一键刷新按钮），补齐中英文词条与 Gate 10 / 行为守卫，全量后端回归、TS 零诊断与 Vite 构建全通。
 
-### Sprint 20 · 配置可信度与响应台极速闭环（路线 A · 4 批，待实施）
+### Sprint 20 · 配置可信度与响应台极速闭环（路线 A · 4 批，进行中）
 
 > 目标：不横向扩张外围模块，把现有「配置验证 → 响应处置 → 噪音治理」核心闭环打磨到可预判、不漏报、3 秒直达的商业化体验；优先复用既有领域引擎与标准组件，严格控制迁移数量。
 
 - **S20-01 · 全链路告警仿真器（Pipeline Simulator）+ `QA19-06` 渠道级时间窗快照收口 ✅ 已完成**
   - 收口 `QA19-06` 尾项：在首次分发确定目标渠道时，按合并后的渠道级 `change_window_minutes` 选取并冻结关联变更（含显式空值），保证首发、重试与主动刷新三者在渠道覆盖场景下 100% 一致。
   - 新增无副作用全链路仿真服务与前端抽屉（复用 `adapters` / `enrichments` / `DropRule` / `SilenceRule` / `InhibitRule` / `routing_decision` / `oncall/engine` / `preferences` / `card_spec` 真实判定逻辑，绝不另写第二套规则）：支持输入原始告警 JSON 或一键选取历史告警，逐跳返回标准化结果、富化前后 Diff、降噪命中/跳过原因、路由与拓扑归并决策、值班解析、通知人偏好过滤及最终渲染卡片结构预览，并配备「仿真结果 === 真实执行结果」双轨一致性契约测试（零数据库迁移）。
-- **S20-02 · 配置健康体检（Configuration Health Check）**
-  - 新增只读空间配置体检引擎与前端提示面板（挂于首页 `HomeSetupChecklist.vue` 与对应配置页顶部，零数据库迁移）：自动检出路由指向已停用渠道、升级策略绑定空排班表、排班未来 7 天存在值班空窗、通知目标成员缺失所选 IM 外部身份绑定、已启用接入源长期无事件或高解析失败率等隐性断链，提供一键跳转修复入口。
-  - 严守 `AGENTS.md` 规范 3/4：仅诊断并解释原因，绝不擅自自动改派、补建策略或修改用户配置。
+- **S20-02 · 配置健康体检（Configuration Health Check）✅ 已完成**
+  - 新增只读空间配置体检引擎（`GET /api/v1/pipeline/config-health/`，`VIEWER+` 只读可见、零数据库迁移、O(1) 批量查询零 N+1、零凭证与外部 ID 泄露）与公共排班空窗扫描器 `find_schedule_coverage_gaps`（复用至 S21-01）：覆盖路由死链、升级策略完整性、排班未来 7 天覆盖空窗与停用人员、插件驱动 IM 外部身份绑定缺失、插件驱动长连接网关离线（自动识别 Slack HTTP-only 模式免误报）及已启用接入源近 24 小时真实解析失败（绝不误报安静 0 事件源）共 6 项确定性检查。
+  - 前端新增首页折叠提示卡 `HomeConfigHealthCard.vue`（零问题时仅在顶栏显示绿色健康徽标，零首屏高度占用）与复用域横幅 `<ConfigHealthBanner />`（挂载于路由、值班、通知、接入 4 个配置页，零问题自动隐藏，KeepAlive 切回自动复检，仅 `ADMIN+` 显示一键跳转配置入口）；严守 `AGENTS.md` 规范 3/4，仅诊断并解释原因，绝不擅自自动改派、补建策略或修改用户配置。
 - **S20-03 · 响应台极速处置（批量暂缓/转派 + 键盘快捷键 + 已保存筛选视图）**
   - 故障台 `IncidentScopeBar.vue` 补齐风暴期高频「批量暂缓（Snooze）」与「批量转派（Reassign）」，后端统一复用 `apps/incidents/commands.py` 领域服务，完整保留权限校验、审计时间线、作战室成员联动与跨入口原地刷卡。
   - 告警台与故障台补齐高频键盘快捷键（`/` 聚焦搜索、`a` 认领、`r` 解决、`s` 暂缓、`?` 快捷键速查浮层；输入框/编辑器/弹窗聚焦时自动静默防误触）。

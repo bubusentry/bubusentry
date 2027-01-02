@@ -19,6 +19,7 @@ import NotificationChannelsTab from './NotificationChannelsTab.vue';
 import NotificationTemplatesTab from './NotificationTemplatesTab.vue';
 import NotificationLogsTab from './NotificationLogsTab.vue';
 import NotificationPrefsTab from './NotificationPrefsTab.vue';
+import ConfigHealthBanner from '/@/components/bubusentry/ConfigHealthBanner.vue';
 
 const { t } = useI18n();
 const route = useRoute();
@@ -47,6 +48,14 @@ const channelsTabRef = ref<InstanceType<typeof NotificationChannelsTab> | null>(
 const templatesTabRef = ref<InstanceType<typeof NotificationTemplatesTab> | null>(null);
 const logsTabRef = ref<InstanceType<typeof NotificationLogsTab> | null>(null);
 const prefsTabRef = ref<InstanceType<typeof NotificationPrefsTab> | null>(null);
+const healthBannerRef = ref<InstanceType<typeof ConfigHealthBanner> | null>(null);
+let hasLoadedChannelsOnce = false;
+
+function handleSelectHealthTab(tab: string) {
+	if (tab === 'channels' || tab === 'templates' || tab === 'logs' || tab === 'prefs') {
+		activeTab.value = tab;
+	}
+}
 
 const pluginMap = computed<Record<string, ChannelPluginManifest>>(() =>
 	Object.fromEntries(plugins.value.map((p) => [p.channel_type, p]))
@@ -170,6 +179,10 @@ async function fetchAll() {
 function handleChannelsUpdated(list: NotificationChannelItem[], total: number) {
 	channels.value = list;
 	channelsTotal.value = total;
+	if (hasLoadedChannelsOnce) {
+		healthBannerRef.value?.refresh?.();
+	}
+	hasLoadedChannelsOnce = true;
 }
 
 function handleTemplatesUpdated(list: NotificationTemplateItem[], total: number) {
@@ -282,6 +295,14 @@ onMounted(async () => {
 			</el-button>
 		</header>
 
+		<ConfigHealthBanner
+			ref="healthBannerRef"
+			domain="notifications"
+			:can-configure="canConfigure"
+			:active-tab="activeTab"
+			@select-tab="handleSelectHealthTab"
+		/>
+
 		<el-tabs v-model="activeTab">
 			<el-tab-pane :label="t('message.bubu.notifications.tabChannels', { count: channelsTotal })" name="channels">
 				<NotificationChannelsTab
@@ -328,6 +349,7 @@ onMounted(async () => {
 					:identity-providers="identityProviders"
 					:build-identity-form-map="buildIdentityFormMap"
 					:build-identity-submit-map="buildIdentitySubmitMap"
+					@profile-updated="healthBannerRef?.refresh?.()"
 				/>
 			</el-tab-pane>
 		</el-tabs>

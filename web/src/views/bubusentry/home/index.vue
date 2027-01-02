@@ -3,13 +3,15 @@ import { computed, onActivated, onMounted, reactive, ref, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
 import { useRouter } from 'vue-router';
 import { ElMessage } from 'element-plus';
-import { DataAnalysis, Refresh } from '@element-plus/icons-vue';
+import { CircleCheck, DataAnalysis, Refresh } from '@element-plus/icons-vue';
 import { alertApi } from '/@/api/bubusentry/alert';
 import { incidentApi, routingApi, type IncidentMySummary } from '/@/api/bubusentry/incident';
 import { integrationApi } from '/@/api/bubusentry/integration';
 import { actionItemApi, type ActionItemSummary } from '/@/api/bubusentry/insights';
 import { notificationApi, oncallApi, type MyShiftsResponse } from '/@/api/bubusentry/oncall';
+import { pipelineApi, type ConfigHealthResponse } from '/@/api/bubusentry/pipeline';
 import { useWorkspaceStore } from '/@/stores/workspace';
+import HomeConfigHealthCard from './HomeConfigHealthCard.vue';
 import HomeKpiStrip, { type HomeAlertSummary } from './HomeKpiStrip.vue';
 import HomeMyIncidentsCard, { type HomeIncidentRow, type HomeIncidentScope } from './HomeMyIncidentsCard.vue';
 import HomeMyOnCallCard from './HomeMyOnCallCard.vue';
@@ -33,6 +35,7 @@ const mySummary = ref<IncidentMySummary | null>(null);
 const alertSummary = reactive<HomeAlertSummary>({ total: 0, p0: 0, p1: 0, unhandled: 0 });
 const actionSummary = ref<ActionItemSummary | null>(null);
 const shiftsData = ref<MyShiftsResponse | null>(null);
+const configHealth = ref<ConfigHealthResponse | null>(null);
 const incidentsList = ref<HomeIncidentRow[]>([]);
 const ackingIds = ref<number[]>([]);
 
@@ -65,6 +68,7 @@ function resetWorkspaceState() {
 	alertSummary.unhandled = 0;
 	actionSummary.value = null;
 	shiftsData.value = null;
+	configHealth.value = null;
 	incidentsList.value = [];
 	ackingIds.value = [];
 	setupLoaded.value = false;
@@ -164,6 +168,7 @@ async function loadDashboard() {
 			routingApi.list({ page: 1, page_size: 1 }),
 			oncallApi.listSchedules({ page: 1, page_size: 1 }),
 			incidentApi.list(incListParams),
+			pipelineApi.configHealth(),
 		]);
 		if (!isScopeCurrent(wsId, scopeGen)) return;
 
@@ -237,6 +242,13 @@ async function loadDashboard() {
 				incidentsList.value = [];
 				hadFailure = true;
 			}
+		}
+
+		if (results[9].status === 'fulfilled') {
+			configHealth.value = results[9].value;
+		} else {
+			configHealth.value = null;
+			hadFailure = true;
 		}
 
 		partialError.value = hadFailure;
@@ -326,6 +338,16 @@ defineExpose({ loadDashboard, resetWorkspaceState });
 				<p class="home-subtitle">{{ t('message.bubu.home.subtitle') }}</p>
 			</div>
 			<div class="home-header-actions">
+				<el-tooltip
+					v-if="workspaceStore.activeWorkspaceId && configHealth?.healthy"
+					:content="t('message.bubu.configHealth.healthyTooltip', { ms: configHealth.duration_ms })"
+					placement="bottom"
+				>
+					<el-tag type="success" effect="light" round class="home-health-pill">
+						<el-icon style="margin-right: 3px; vertical-align: -2px"><CircleCheck /></el-icon>
+						{{ t('message.bubu.configHealth.healthyBadge') }}
+					</el-tag>
+				</el-tooltip>
 				<el-button @click="openAnalytics">
 					<el-icon><DataAnalysis /></el-icon>
 					{{ t('message.bubu.home.openAnalyticsBtn') }}
@@ -362,6 +384,13 @@ defineExpose({ loadDashboard, resetWorkspaceState });
 				:workspace-id="workspaceStore.activeWorkspaceId"
 				:can-configure="canConfigure"
 				:counts="setupCounts"
+			/>
+
+			<HomeConfigHealthCard
+				:health="configHealth"
+				:workspace-id="workspaceStore.activeWorkspaceId"
+				:can-configure="canConfigure"
+				:is-platform-superuser="workspaceStore.isPlatformSuperuser"
 			/>
 
 			<HomeKpiStrip

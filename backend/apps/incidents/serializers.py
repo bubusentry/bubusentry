@@ -118,18 +118,15 @@ class RoutingRuleSerializer(serializers.ModelSerializer):
         )
 
     def get_effective_channel_count(self, obj: RoutingRule) -> int:
+        from .routing_decision import resolve_escalation_step_channel_ids
         from .service import resolve_routing_rule_targets
 
         _, _, _, cids = resolve_routing_rule_targets(obj)
-        if obj.target_type == "escalation_policy" and obj.escalation_policy:
+        if obj.target_type == "escalation_policy" and obj.escalation_policy and obj.escalation_policy.is_active:
             for st in obj.escalation_policy.steps.select_related("schedule").all():
-                for cid in st.notify_channel_ids or []:
-                    if str(cid).isdigit() and int(cid) not in cids:
-                        cids.append(int(cid))
-                if st.schedule and st.schedule.notify_channel_ids:
-                    for cid in st.schedule.notify_channel_ids:
-                        if str(cid).isdigit() and int(cid) not in cids:
-                            cids.append(int(cid))
+                for cid in resolve_escalation_step_channel_ids(st, routing_rule=obj):
+                    if cid not in cids:
+                        cids.append(cid)
         if not cids:
             return 0
         return NotificationChannel.objects.filter(

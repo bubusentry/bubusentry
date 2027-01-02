@@ -235,6 +235,10 @@ class BaseChannelPlugin(ABC):
     def identity_provider(self) -> str:
         return (self.manifest.identity_provider or "").strip()
 
+    def expects_gateway_connection(self, config: dict[str, Any] | None) -> bool:
+        """Whether a channel instance with this config requires an active long-connection gateway."""
+        return self.manifest.mode == "long_connection"
+
     def sensitive_values_from_config(self, config: dict[str, Any] | None) -> list[str]:
         return extract_secret_tokens_from_config(config, self.manifest.sensitive_keys())
 
