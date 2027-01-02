@@ -21,7 +21,7 @@
 <p align="center">
   <img src="https://img.shields.io/badge/AI-SRE%20Agent%20%2B%20MCP%20Server-FF6B35?logo=openai&logoColor=white" alt="AI SRE Agent + MCP" />
   <img src="https://img.shields.io/badge/LLM-OpenAI%20%7C%20Claude%20%7C%20DeepSeek%20%7C%20Ollama-00B4D8" alt="Multi-LLM" />
-  <img src="https://img.shields.io/badge/IM-企微%20%7C%20飞书%20%7C%20钉钉%20%7C%20短信语音-07C160" alt="Omnichannel IM" />
+  <img src="https://img.shields.io/badge/IM-企微%20%7C%20飞书%20%7C%20钉钉%20%7C%20Slack%20%7C%20短信语音-07C160" alt="Omnichannel IM" />
   <img src="https://img.shields.io/badge/Database-PostgreSQL%2015%20%7C%20MySQL%208%20%7C%20SQLite-336791" alt="PostgreSQL 15 / MySQL 8 / SQLite" />
   <img src="https://img.shields.io/badge/Stack-Django%204.2%20%2B%20Vue%203%20%2B%20Celery-092E20" alt="Django 4.2 + Vue 3 + Celery" />
 </p>
@@ -41,10 +41,10 @@
 
 - **🤖 可控 AI SRE Agent + 双向 MCP 生态**
   不止把告警扔给大模型聊天：支持多步只读 Tool Calling（直连外部 Prometheus / Loki / K8s / CMDB MCP）、**三段式证据报告 + 服务端防幻觉引用核验**、出站隐私脱敏与本地 Ollama / DeepSeek 私有化部署；同时自身暴露标准 **BubuSentry MCP Server**，供 Cursor / Claude Code / Antigravity 直接查故障、查值班、写时间线与认领处置。
-- **🔇 全链路智能降噪 & 决策可解释**
-  前置丢弃、指纹去重、单次/周期/Cron 维护静默、根因抑制、心跳死信监控、抖动保护与轻量依赖拓扑聚合；提供 **7 阶段只读决策链路追踪**（一眼定位为何未建单/未通知）与路由规则 **What-If 历史回放对比**，改规则前先看真实影响。
-- **📲 On-Call 强叫醒 & 深度国产 IM 作战室**
-  7×24 / 加权排班、替班、服务日历与固定时间可达性模拟；原生支持 **企业微信长连接 AI 机器人 / 自建应用、飞书 WebSocket、钉钉 Stream 动作卡片与双向互动卡片、短信与语音 DTMF 按键认领**，支持自动拉群作战室与 `@机器人` ChatOps；独有 **四态投递回执证据（外部已受理 / 确认送达 / 失败 / 结果未知）+ 人工核对台**，拒绝把笼统 `2xx` 伪装为送达。
+- **🔇 全链路智能降噪、只读仿真 & 配置健康体检**
+  前置丢弃、指纹去重、单次/周期/Cron 维护静默、根因抑制、心跳死信监控、抖动保护与轻量依赖拓扑聚合；内置 **6 阶段无副作用全链路仿真器**、**6 项配置健康体检**、**7 阶段决策链路追踪**、路由 **What-If 历史回放** 与**噪音一键转规则预填**，上线前即可预判每条告警的最终归属与触达结果。
+- **📲 On-Call 强叫醒 & 四端 IM 富交互作战室**
+  7×24 / 加权排班、替班、服务日历与固定时间可达性模拟；原生支持 **企业微信（自建应用 / 长连接 AI 机器人）、飞书 WebSocket、钉钉 Stream 互动卡片、Slack Socket Mode（Block Kit & 作战室）** 以及 **短信与语音 DTMF 按键认领**，支持卡片内直接处置、自动拉群作战室与 `@机器人` ChatOps；独有 **四态投递回执证据（外部已受理 / 确认送达 / 失败 / 结果未知）+ 人工核对台**，拒绝把笼统 `2xx` 伪装为送达。
 - **📢 对外状态页 & 复盘督办闭环**
   支持公开 / 密码 / 登录三态访问的对外状态页与 90 天可用率色条、AI 一键脱敏对外公告；故障结束一键生成结构化复盘与建议改进项，并按 L1–L3 督办链定时催办收口。
 - **🧩 零硬编码配置权 & 六大插件体系（私有化友好）**
@@ -105,7 +105,7 @@ flowchart LR
 | 生态维度 | 内置开箱支持 | 扩展方式 |
 |---|---|---|
 | **监控告警源** | Prometheus / Alertmanager、Zabbix 5/6/7、阿里云（CMS 1.0 / 2.0 / SLS / ARMS）、腾讯云监控、通用 Webhook、心跳死信 | `bubusentry.inbound_adapters` + 目录投放 |
-| **通知与 IM 协同** | 企业微信（群机器人 / 自建应用 / 长连接 AI 机器人）、飞书（群机器人 / WebSocket 双向卡片）、钉钉（群机器人 / Stream 动作与双向卡片）、短信与语音 DTMF（阿里云 / 腾讯云 / HTTP）、SMTP、Outbound Webhook | `bubusentry.channel_plugins` |
+| **通知与 IM 协同** | 企业微信（群机器人 / 自建应用 / 长连接 AI 机器人）、飞书（群机器人 / WebSocket 双向卡片）、钉钉（群机器人 / Stream 动作与双向卡片）、Slack（Socket Mode Block Kit 与作战室）、短信与语音 DTMF（阿里云 / 腾讯云 / HTTP）、SMTP、Outbound Webhook | `bubusentry.channel_plugins` |
 | **大模型与 Agent** | OpenAI 兼容（GPT / DeepSeek / 通义千问 / vLLM / Ollama）、Anthropic Claude、自定义 HTTP Agent、外部 MCP Server | `bubusentry.ai_plugins` |
 | **组织架构与身份** | 企业微信、飞书、钉钉通讯录同步，LDAP / AD，通用 HTTP 目录；支持账号/手机/邮箱密码、OAuth2 扫码 SSO、免密验证码登录 | `bubusentry.identity_plugins` |
 | **CMDB 资产富化** | 蓝鲸 CMDB、NetBox、VeOps、通用 HTTP CMDB（Celery 定时离线缓存，不阻塞告警入库） | `bubusentry.cmdb_plugins` |

@@ -4,6 +4,32 @@ All notable changes to **BubuSentry** will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.1.0] - 2027-01-02
+
+### Added
+- **Four-Platform Bi-Directional IM Rich Cards & War Rooms (Sprint 19)**:
+  - Unified `IncidentCardSpec`, monotonic `card_version` sync engine, `IncidentMessageReceipt` visibility & manual retry, and workspace IM collaboration policies (`WorkspaceImCollabPolicyCard`).
+  - Full interactive card & War Room lifecycle across **Feishu WebSocket**, **WeCom (App + AI Bot WS with 72h update contract)**, **DingTalk Stream (interactive cards + scene group lifecycle)**, and native **Slack Socket Mode** (`Block Kit`, `#inc-*` War Room channels, `@bot` ChatOps, reaction evidence capture, and postmortem archival).
+- **Read-Only End-to-End Alert Pipeline Simulator (`S20-01`)**:
+  - 6-stage side-effect-free simulation (`Normalize → Enrichment & Tag Rules → Noise Reduction → Routing & Topology → On-Call & Channel Delivery Forecast → IM Rich Card Preview`) supporting raw integration payloads, historical alert replay, and custom normalized events, plus channel-level `change_window_minutes`.
+- **Workspace Configuration Health Check (`S20-02`)**:
+  - O(1) SQL read-only health diagnostics across 6 deterministic checks (routing targets/channels, escalation steps, 7-day On-Call coverage gaps & inactive members, external identity binding coverage, IM long-connection gateway liveness, and recent inbound integration failures), surfaced on the Home workbench and module banners.
+- **Responder Workbench Speed Polish (`S20-03`)**:
+  - Bulk Snooze and Bulk Reassign reusing unified incident domain commands with resolved-item skip protection.
+  - Safe context-aware keyboard shortcuts (`/` search, `?` cheatsheet, `j`/`k`, `Esc`, `a`/`r`/`s` guarded against inputs, secondary drawers, and closed drawers).
+  - Personal (`VIEWER+`) and workspace-shared (`ADMIN+`) **Saved Filter Views** (`SavedFilterView`) on Live Alerts and Incident Response consoles.
+- **One-Click Noise-to-Rule Prefill & Canonical Integration Matchers (`S20-04`)**:
+  - Draft-only rule creation prefilled directly from Alert Detail Drawer (selected labels) and Analytics Top Noise (host / integration / title) into Silence, Inhibit, Drop, and Routing rule dialogs.
+  - Added canonical `integration_id`, `integration_name`, and `adapter_type` matcher parity across Drop, Silence, Inhibit, Tag, Routing, Replay, and Pipeline Simulator engines.
+
+### Changed & Fixed
+- **IM Gateway & Protocol Hardening**: Added periodic heartbeat refreshes for Slack & DingTalk long-connection loops, secret scrubbing in gateway error logs, DingTalk token caching, safe in-flight timeout semantics (`unknown`), and strict workspace ownership guards on War Room linkage.
+- **UX Walkthrough Polish (`UX-01..UX-07`)**: Added visible edit/delete actions, toggle-to-clear, dblclick debounce, and empty-filter guards to Saved Views; aligned 1440px routing toolbar & disabled channel indicators across Routing & On-Call schedules; localized all simulator stage enums and IM provider names; added clickable 6-check healthy popover on Home; tightened global `.el-dialog__body` height for 900px viewports.
+- **Modularization & Query Hygiene**: Extracted `SilenceRuleDialog.vue` and `AnalyticsTopNoiseCard.vue`; eliminated `Integration` N+1 scans in silence backfill and tag-rule sync; added 495+ backend Pytest cases and 27 frontend behavior guard suites.
+
+### Upgrade Notes
+- Run database migrations before starting updated workers: `python backend/manage.py migrate`.
+
 ## [1.0.0] - 2026-12-29
 
 ### Added
