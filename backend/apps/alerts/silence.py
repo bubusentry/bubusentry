@@ -188,12 +188,18 @@ def apply_silence_rule_to_existing_alerts(rule: SilenceRule, *, actor=None) -> l
     if not rule.is_active or not rule.is_effective_at():
         return []
 
-    candidate_ids = [
-        alert.id
-        for alert in Alert.objects.filter(
+    candidates = list(
+        Alert.objects.select_related("integration")
+        .filter(
             workspace_id=rule.workspace_id,
             is_silenced=False,
-        ).exclude(handling_status=AlertHandlingStatus.CLOSED)
+        )
+        .exclude(handling_status=AlertHandlingStatus.CLOSED)
+    )
+    integrations_by_id = {a.integration_id: a.integration for a in candidates if a.integration_id}
+    candidate_ids = [
+        alert.id
+        for alert in candidates
         if evaluate_matchers(rule.matchers, alert_to_matcher_event(alert))
     ]
     if not candidate_ids:
@@ -205,6 +211,8 @@ def apply_silence_rule_to_existing_alerts(rule: SilenceRule, *, actor=None) -> l
     silenced_ids: list[int] = []
 
     with transaction.atomic():
+        # PostgreSQL forbids select_for_update() over nullable outer joins, so keep integration
+        # preloaded in `integrations_by_id` and pass it explicitly to avoid 2N N+1 lookups.
         locked_alerts = list(
             Alert.objects.select_for_update()
             .filter(
@@ -218,7 +226,8 @@ def apply_silence_rule_to_existing_alerts(rule: SilenceRule, *, actor=None) -> l
         now = timezone.now()
         logs: list[AlertActionLog] = []
         for alert in locked_alerts:
-            if not evaluate_matchers(rule.matchers, alert_to_matcher_event(alert)):
+            preloaded_integ = integrations_by_id.get(alert.integration_id) if alert.integration_id else None
+            if not evaluate_matchers(rule.matchers, alert_to_matcher_event(alert, integration=preloaded_integ)):
                 continue
             alert.is_silenced = True
             alert.silenced_by_rule = rule

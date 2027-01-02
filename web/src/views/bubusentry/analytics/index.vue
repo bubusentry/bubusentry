@@ -19,6 +19,7 @@ import { useWorkspaceStore } from '/@/stores/workspace';
 import { useRouteTab } from '/@/composables/useRouteTab';
 import SlaGovernancePanel from './SlaGovernancePanel.vue';
 import AnalyticsCleanupDialog from './AnalyticsCleanupDialog.vue';
+import AnalyticsTopNoiseCard from './AnalyticsTopNoiseCard.vue';
 
 const { t, locale } = useI18n();
 const router = useRouter();
@@ -29,7 +30,6 @@ const mySummary = ref<IncidentMySummary | null>(null);
 
 const loading = ref(false);
 const days = ref(30);
-const noiseTab = ref<'titles' | 'hosts' | 'integrations'>('titles');
 const perfTab = ref<'teams' | 'responders'>('teams');
 
 const overview = ref<AnalyticsOverview | null>(null);
@@ -428,41 +428,7 @@ onBeforeUnmount(() => {
 
 		<!-- Bottom Tables Row -->
 		<section class="tables-grid">
-			<el-card shadow="never" class="surface-card">
-				<template #header>
-					<div class="card-head">
-						<span>{{ t('message.bubu.analytics.topNoiseTitle') }}</span>
-						<el-radio-group v-model="noiseTab" size="small">
-							<el-radio-button value="titles">{{ t('message.bubu.analytics.noiseByTitle') }}</el-radio-button>
-							<el-radio-button value="hosts">{{ t('message.bubu.analytics.noiseByHost') }}</el-radio-button>
-							<el-radio-button value="integrations">{{ t('message.bubu.analytics.noiseByIntegration') }}</el-radio-button>
-						</el-radio-group>
-					</div>
-				</template>
-				<el-table v-if="noiseTab === 'titles'" :data="topNoise?.top_titles || []" size="small" stripe>
-					<el-table-column prop="severity" :label="t('message.bubu.analytics.colSeverity')" width="64" align="center">
-						<template #default="{ row }">
-							<el-tag size="small" :type="row.severity === 'P0' ? 'danger' : row.severity === 'P1' ? 'warning' : 'info'">
-								{{ row.severity }}
-							</el-tag>
-						</template>
-					</el-table-column>
-					<el-table-column prop="title" :label="t('message.bubu.analytics.colAlertTitle')" show-overflow-tooltip />
-					<el-table-column prop="alert_count" :label="t('message.bubu.analytics.colDedupCount')" width="84" align="right" />
-					<el-table-column prop="total_triggers" :label="t('message.bubu.analytics.colTotalTriggers')" width="88" align="right" />
-				</el-table>
-				<el-table v-else-if="noiseTab === 'hosts'" :data="topNoise?.top_hosts || []" size="small" stripe>
-					<el-table-column prop="host" :label="t('message.bubu.analytics.colHost')" />
-					<el-table-column prop="alert_count" :label="t('message.bubu.analytics.colDedupCount')" width="90" align="right" />
-					<el-table-column prop="total_triggers" :label="t('message.bubu.analytics.colTotalTriggers')" width="90" align="right" />
-				</el-table>
-				<el-table v-else :data="topNoise?.top_integrations || []" size="small" stripe>
-					<el-table-column prop="name" :label="t('message.bubu.analytics.colSource')" />
-					<el-table-column prop="adapter_type" :label="t('message.bubu.analytics.colAdapter')" width="110" />
-					<el-table-column prop="alert_count" :label="t('message.bubu.analytics.colAlertCount')" width="88" align="right" />
-					<el-table-column prop="total_triggers" :label="t('message.bubu.analytics.colTotalTriggers')" width="88" align="right" />
-				</el-table>
-			</el-card>
+			<AnalyticsTopNoiseCard :top-noise="topNoise" />
 
 			<el-card shadow="never" class="surface-card">
 				<template #header>

@@ -1,5 +1,6 @@
 <script setup lang="ts">
-import { computed, onMounted, ref, watch } from 'vue';
+import { computed, nextTick, onActivated, onDeactivated, onMounted, ref, watch } from 'vue';
+import { useRoute, useRouter } from 'vue-router';
 import { useI18n } from 'vue-i18n';
 import { ElMessage, ElMessageBox } from 'element-plus';
 import {
@@ -26,12 +27,15 @@ import {
 	type TeamItem,
 } from '/@/api/bubusentry/workspace';
 import { useWorkspaceStore } from '/@/stores/workspace';
+import { consumeRuleDraftPrefill } from '/@/utils/ruleDraftPrefill';
 import RoutingRuleDialog from './RoutingRuleDialog.vue';
 import RoutingReplayDrawer from './RoutingReplayDrawer.vue';
 import ConfigHealthBanner from '/@/components/bubusentry/ConfigHealthBanner.vue';
 import PipelineSimulatorDrawer from '/@/components/bubusentry/PipelineSimulatorDrawer.vue';
 
 const { t } = useI18n();
+const route = useRoute();
+const router = useRouter();
 const workspaceStore = useWorkspaceStore();
 const canConfigure = computed(() => workspaceStore.activeCapabilities.can_configure);
 
@@ -162,14 +166,53 @@ async function removeRule(row: RoutingRuleItem) {
 	healthBannerRef.value?.refresh?.();
 }
 
+async function applyPendingPrefill() {
+	if (!route.query.prefill) return;
+	const wsId = workspaceStore.activeWorkspaceId;
+	const draft = consumeRuleDraftPrefill('routing', wsId);
+	const nextQuery = { ...route.query };
+	delete nextQuery.prefill;
+	router.replace({ path: '/bubusentry/routing', query: nextQuery });
+	if (!draft || !canConfigure.value) return;
+	await nextTick();
+	ruleDialogRef.value?.openCreate({
+		name: draft.suggestedName,
+		matchers: draft.matchers,
+		sourceLabel: draft.sourceLabel,
+	});
+}
+
 watch(
 	() => workspaceStore.activeWorkspaceId,
-	() => fetchAll()
+	() => {
+		ruleDialogRef.value?.close?.();
+		fetchAll();
+	}
 );
+
+watch(
+	() => route.query.prefill,
+	(val) => {
+		if (val && route.path === '/bubusentry/routing' && workspaceStore.activeWorkspaceId) {
+			applyPendingPrefill();
+		}
+	}
+);
+
+onDeactivated(() => {
+	ruleDialogRef.value?.close?.();
+});
+
+onActivated(() => {
+	if (route.query.prefill && workspaceStore.activeWorkspaceId) {
+		applyPendingPrefill();
+	}
+});
 
 onMounted(async () => {
 	if (!workspaceStore.loaded) await workspaceStore.fetchPermissions();
 	await fetchAll();
+	await applyPendingPrefill();
 });
 </script>
 

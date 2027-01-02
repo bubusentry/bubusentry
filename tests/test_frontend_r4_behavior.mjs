@@ -2821,8 +2821,9 @@ async function testSprint185StageCDeclarativeRoutingAndReactiveGuards() {
 		'Local',
 		'WORKSPACE_STORAGE_KEY',
 		'workspaceApi',
+		'clearRuleDraftPrefill',
 		transpileTs(`${wsStoreRaw}\nreturn { FALLBACK_CAPABILITIES, useWorkspaceStore };`)
-	)(defineStore, mockLocal, 'bubusentry_workspace_id', mockWorkspaceApi);
+	)(defineStore, mockLocal, 'bubusentry_workspace_id', mockWorkspaceApi, () => {});
 
 	// Fail-closed before load (zero unauthorized button flash!)
 	assert.equal(wsMod.FALLBACK_CAPABILITIES.can_view, false);
@@ -4166,6 +4167,15 @@ async function testSprint187WorkspaceScopeAndOnCallCalendarRegressions() {
 		new Function('exports', 'require', js)(out, (id) => {
 			if (id === 'vue') return vue;
 			if (id === 'vue-i18n') return { useI18n: () => ({ t: (k) => k }) };
+			if (id === 'vue-router') return { useRouter: () => ({ push() {} }) };
+			if (id === '@element-plus/icons-vue') return { ArrowDown: stub };
+			if (id.includes('/utils/ruleDraftPrefill'))
+				return {
+					buildMatchersFromAlert: () => [],
+					buildSuggestedRuleName: () => '',
+					getRuleDraftRouteLocation: () => ({ path: '/', query: {} }),
+					saveRuleDraftPrefill: () => ({}),
+				};
 			if (id.includes('/stores/workspace'))
 				return { useWorkspaceStore: () => vue.reactive({ activeWorkspaceId: 1 }) };
 			if (id.includes('/api/bubusentry/alert'))
@@ -4512,6 +4522,7 @@ async function testSprint188Batch3VueSfcSplitRegressions() {
 			},
 		};
 		mocks['./AnalyticsCleanupDialog.vue'] = compileSfc('web/src/views/bubusentry/analytics/AnalyticsCleanupDialog.vue', mocks);
+		mocks['./AnalyticsTopNoiseCard.vue'] = { render() { return null; } };
 		const analyticsComp = compileSfc('web/src/views/bubusentry/analytics/index.vue', mocks);
 		const { app, root } = mountComp(analyticsComp);
 		await tick();
@@ -5146,6 +5157,8 @@ async function testSprint188Batch4VueSfcSplitRegressions() {
 				},
 			},
 		};
+		mocks['vue-router'] = { useRoute: () => ({ path: '/bubusentry/inhibits', query: {} }), useRouter: () => ({ push() {}, replace() {} }) };
+		mocks['/@/utils/ruleDraftPrefill'] = { consumeRuleDraftPrefill: () => null };
 		mocks['./InhibitRulesTab.vue'] = compileSfc('web/src/views/bubusentry/inhibits/InhibitRulesTab.vue', mocks);
 		mocks['./DropRulesTab.vue'] = compileSfc('web/src/views/bubusentry/inhibits/DropRulesTab.vue', mocks);
 		const comp = compileSfc('web/src/views/bubusentry/inhibits/index.vue', mocks);
@@ -7621,10 +7634,279 @@ async function testSprint2003WorkbenchSpeedPolish() {
 	assert.equal(incActionSrc.includes('workbench.batch.reassignNoTarget'), true, 'useIncidentActions must handle zero-hit reassign');
 }
 
+// =========================================================================
+// Test 26 (Sprint 20-04): Noise-to-Rule Prefill Flow & Silences Modular Split
+// =========================================================================
+async function testSprint2004NoiseToRuleAndSilenceSplit() {
+	const vue = require('vue');
+	const { parse: parseSfc, compileScript } = require('@vue/compiler-sfc');
+	// 1. i18n zero-Chinese / zero-ternary / <= 800 lines guard on all new & split S20-04 files
+	for (const rel of [
+		'web/src/utils/ruleDraftPrefill.ts',
+		'web/src/views/bubusentry/silences/index.vue',
+		'web/src/views/bubusentry/silences/SilenceRuleDialog.vue',
+		'web/src/views/bubusentry/analytics/AnalyticsTopNoiseCard.vue',
+	]) {
+		const src = fs.readFileSync(path.join(repoRoot, rel), 'utf8');
+		const stripped = src.replace(/<!--[\s\S]*?-->/g, '').replace(/\/\*[\s\S]*?\*\//g, '').replace(/\/\/.*$/gm, '');
+		assert.equal(/[\u4e00-\u9fff]/.test(stripped), false, `${rel} must have zero hardcoded Chinese`);
+		assert.equal(/\bisEn\s*\?/.test(stripped), false, `${rel} must not use isEn ? ternaries`);
+		assert.equal(src.split('\n').length <= 800, true, `${rel} must stay <= 800 lines`);
+	}
+
+	// 2. Execute real pure helpers from web/src/utils/ruleDraftPrefill.ts
+	const prefillJs = esbuild.transformSync(
+		fs.readFileSync(path.join(repoRoot, 'web/src/utils/ruleDraftPrefill.ts'), 'utf8'),
+		{ loader: 'ts', format: 'cjs' }
+	).code;
+	const prefillMod = { exports: {} };
+	new Function('require', 'module', 'exports', prefillJs)(() => ({}), prefillMod, prefillMod.exports);
+	const {
+		saveRuleDraftPrefill,
+		consumeRuleDraftPrefill,
+		clearRuleDraftPrefill,
+		getRuleDraftRouteLocation,
+		buildSuggestedRuleName,
+		buildMatchersFromAlert,
+		buildMatchersFromNoiseRow,
+	} = prefillMod.exports;
+
+	// 2a. Alert matcher extraction prioritizes explicitly selected drawer labels & normalizes canonical keys (R02)
+	assert.deepEqual(
+		buildMatchersFromAlert(
+			{ title: 'DiskFull', host: 'db-01', severity: 'P2', labels_json: { severity: 'warning', service: 'pg', env: 'prod' } },
+			['severity:warning', 'env:prod', 'service:pg']
+		),
+		[
+			{ key: 'severity', op: '=', value: 'P2' },
+			{ key: 'env', op: '=', value: 'prod' },
+			{ key: 'service', op: '=', value: 'pg' },
+		],
+		'Selected canonical label (e.g. severity:warning) must resolve to normalized top-level value (P2)'
+	);
+	// 2b. Alert without labels includes title alongside host to prevent overly broad host-only silencing
+	assert.deepEqual(
+		buildMatchersFromAlert({ title: 'DiskFull', host: 'db-01', severity: 'P1', labels_json: {} }),
+		[
+			{ key: 'host', op: '=', value: 'db-01' },
+			{ key: 'title', op: '=', value: 'DiskFull' },
+		],
+		'Alert without labels must add title alongside host to avoid broad host-only rules'
+	);
+	// 2c. Alert with high-signal labels picks host + high-signal labels
+	assert.deepEqual(
+		buildMatchersFromAlert({
+			title: 'HighCPU',
+			host: 'web-01',
+			labels_json: { alertname: 'NodeCPUHigh', service: 'checkout', env: 'prod', extra: 'ignore' },
+		}),
+		[
+			{ key: 'host', op: '=', value: 'web-01' },
+			{ key: 'alertname', op: '=', value: 'NodeCPUHigh' },
+			{ key: 'service', op: '=', value: 'checkout' },
+			{ key: 'env', op: '=', value: 'prod' },
+		]
+	);
+
+	// 2d. Top Noise row matcher builders (title / host / integration_id preferred over name for duplicate-name safety)
+	assert.deepEqual(buildMatchersFromNoiseRow('noise_title', { title: 'OOMKilled', severity: 'P1' }), [
+		{ key: 'title', op: '=', value: 'OOMKilled' },
+		{ key: 'severity', op: '=', value: 'P1' },
+	]);
+	assert.deepEqual(buildMatchersFromNoiseRow('noise_host', { host: 'worker-9' }), [
+		{ key: 'host', op: '=', value: 'worker-9' },
+	]);
+	assert.deepEqual(buildMatchersFromNoiseRow('noise_integration', { integration_id: 42, name: 'Prom-Core' }), [
+		{ key: 'integration_id', op: '=', value: '42' },
+	]);
+	assert.deepEqual(buildMatchersFromNoiseRow('noise_integration', { name: 'Prom-Core' }), [
+		{ key: 'integration_name', op: '=', value: 'Prom-Core' },
+	]);
+
+	// 2e. Suggested rule name builder truncates cleanly at maxLen
+	const longName = buildSuggestedRuleName('Silence', 'A'.repeat(100), 64);
+	assert.equal(longName.length <= 64, true, 'Suggested rule name must stay <= 64 chars');
+	assert.equal(longName.startsWith('Silence · '), true);
+
+	// 2f. One-shot consumption, target isolation, expiry, and cross-workspace discard
+	clearRuleDraftPrefill();
+	const d1 = saveRuleDraftPrefill({
+		workspaceId: 7,
+		target: 'drop',
+		matchers: [{ key: 'integration_name', op: '=', value: 'Prom-Core' }],
+		suggestedName: 'Drop · Prom-Core',
+		sourceKind: 'noise_integration',
+		sourceLabel: 'Prom-Core',
+	});
+	assert.deepEqual(getRuleDraftRouteLocation(d1), {
+		path: '/bubusentry/inhibits',
+		query: { tab: 'drops', prefill: d1.id },
+	});
+	assert.equal(consumeRuleDraftPrefill('silence', 7), null, 'Wrong target page must not consume drop draft');
+	const consumed = consumeRuleDraftPrefill('drop', 7);
+	assert.equal(consumed?.id, d1.id, 'Matching target & workspace must consume draft');
+	assert.equal(consumeRuleDraftPrefill('drop', 7), null, 'Draft must be strictly one-shot');
+
+	// Cross-workspace isolation: consuming from workspace 8 immediately discards workspace 7 draft
+	saveRuleDraftPrefill({
+		workspaceId: 7,
+		target: 'routing',
+		matchers: [{ key: 'host', op: '=', value: 'h1' }],
+		suggestedName: 'Route · h1',
+		sourceKind: 'noise_host',
+		sourceLabel: 'h1',
+	});
+	assert.equal(consumeRuleDraftPrefill('routing', 8), null, 'Cross-workspace consume must return null');
+	assert.equal(consumeRuleDraftPrefill('routing', 7), null, 'Cross-workspace mismatch must discard stale draft');
+
+	// Expired draft (> 5 minutes) must be discarded
+	const dExp = saveRuleDraftPrefill({
+		workspaceId: 7,
+		target: 'silence',
+		matchers: [{ key: 'host', op: '=', value: 'h1' }],
+		suggestedName: 'Silence · h1',
+		sourceKind: 'noise_host',
+		sourceLabel: 'h1',
+	});
+	assert.equal(consumeRuleDraftPrefill('silence', 7, dExp.createdAt + 6 * 60 * 1000), null, 'Expired draft must be discarded');
+
+	// 3. Behavioral mount test for split silences/index.vue: workspace switch race guard
+	const compileSfc = (relPath, mocks) => {
+		const raw = fs.readFileSync(path.join(repoRoot, relPath), 'utf8');
+		const { descriptor } = parseSfc(raw, { filename: relPath });
+		const compiled = compileScript(descriptor, { id: relPath });
+		const js = esbuild.transformSync(compiled.content, { loader: 'ts', format: 'cjs' }).code;
+		const mod = { exports: {} };
+		new Function('require', 'module', 'exports', js)(
+			(id) => {
+				if (id in mocks) return mocks[id];
+				throw new Error(`Unexpected import ${id} in ${relPath}`);
+			},
+			mod,
+			mod.exports
+		);
+		const comp = mod.exports.default || mod.exports;
+		comp.render = () => vue.h('div');
+		return comp;
+	};
+	const wsStore = vue.reactive({
+		loaded: true,
+		activeWorkspaceId: 1,
+		activeCapabilities: { can_handle: true, can_configure: true },
+		fetchPermissions: async () => {},
+	});
+	const ws1Res = deferred();
+	const ws2Res = deferred();
+	const stubComp = vue.defineComponent({
+		setup(_, { expose }) {
+			const calls = [];
+			expose({
+				openCreate: (p) => calls.push(['openCreate', p]),
+				openEdit: (r) => calls.push(['openEdit', r]),
+				close: () => calls.push(['close']),
+				resetWorkspaceState: () => calls.push(['reset']),
+				calls,
+			});
+			return () => vue.h('div');
+		},
+	});
+	const silencesComp = compileSfc('web/src/views/bubusentry/silences/index.vue', {
+		vue,
+		'vue-router': { useRoute: () => ({ path: '/bubusentry/silences', query: {} }), useRouter: () => ({ push() {}, replace() {} }) },
+		'vue-i18n': { useI18n: () => ({ t: (k) => k }) },
+		'element-plus': { ElMessage: { success() {}, warning() {} }, ElMessageBox: { confirm: async () => {} } },
+		'/@/api/bubusentry/alert': {
+			silenceApi: {
+				list: () => (wsStore.activeWorkspaceId === 1 ? ws1Res.promise : ws2Res.promise),
+				update: async () => ({}),
+				remove: async () => {},
+			},
+		},
+		'/@/components/bubusentry/PaginationBar.vue': stubComp,
+		'/@/components/bubusentry/TableSearchInput.vue': stubComp,
+		'/@/stores/workspace': { useWorkspaceStore: () => wsStore },
+		'/@/utils/bubuDomainI18n': { weekdayLabel: (d) => String(d) },
+		'/@/utils/ruleDraftPrefill': prefillMod.exports,
+		'./SilenceRuleDialog.vue': stubComp,
+	});
+	const renderer = vue.createRenderer({
+		patchProp() {},
+		insert() {},
+		remove() {},
+		createElement: () => ({}),
+		createText: () => ({}),
+		createComment: () => ({}),
+		setText() {},
+		setElementText() {},
+		parentNode: () => null,
+		nextSibling: () => null,
+	});
+	const app = renderer.createApp(silencesComp);
+	const vm = app.mount({});
+	await vue.nextTick();
+	wsStore.activeWorkspaceId = 2;
+	await vue.nextTick();
+	ws2Res.resolve({ results: [{ id: 202, name: 'WS2 Rule', mode: 'once', is_active: true, matchers: [] }], count: 1 });
+	await new Promise((r) => setTimeout(r, 15));
+	ws1Res.resolve({ results: [{ id: 101, name: 'Stale WS1 Rule', mode: 'once', is_active: true, matchers: [] }], count: 1 });
+	await new Promise((r) => setTimeout(r, 15));
+	assert.equal(vm.$.setupState.rules.length, 1);
+	assert.equal(vm.$.setupState.rules[0].id, 202, 'Late WS1 silences response must not overwrite WS2');
+	app.unmount();
+
+	// 4. Wiring assertions across entrypoints and target rule pages
+	const detailBodySrc = fs.readFileSync(path.join(repoRoot, 'web/src/views/bubusentry/alerts/AlertDetailBody.vue'), 'utf8');
+	const topNoiseSrc = fs.readFileSync(path.join(repoRoot, 'web/src/views/bubusentry/analytics/AnalyticsTopNoiseCard.vue'), 'utf8');
+	const silencesSrc = fs.readFileSync(path.join(repoRoot, 'web/src/views/bubusentry/silences/index.vue'), 'utf8');
+	const inhibitsSrc = fs.readFileSync(path.join(repoRoot, 'web/src/views/bubusentry/inhibits/index.vue'), 'utf8');
+	const routingSrc = fs.readFileSync(path.join(repoRoot, 'web/src/views/bubusentry/routing/index.vue'), 'utf8');
+	assert.equal(detailBodySrc.includes('handleCreateRuleFromAlert'), true, 'AlertDetailBody must wire noise-to-rule dropdown');
+	assert.equal(topNoiseSrc.includes('handleGovernAction'), true, 'AnalyticsTopNoiseCard must wire noise-to-rule governance column');
+	assert.equal(silencesSrc.includes('<SilenceRuleDialog'), true, 'silences/index.vue must mount extracted SilenceRuleDialog');
+	assert.equal(silencesSrc.includes("consumeRuleDraftPrefill('silence'"), true, 'silences/index.vue must consume silence prefill');
+	assert.equal(inhibitsSrc.includes("consumeRuleDraftPrefill('drop'"), true, 'inhibits/index.vue must consume drop prefill');
+	assert.equal(inhibitsSrc.includes("consumeRuleDraftPrefill('inhibit'"), true, 'inhibits/index.vue must consume inhibit prefill');
+	assert.equal(routingSrc.includes("consumeRuleDraftPrefill('routing'"), true, 'routing/index.vue must consume routing prefill');
+
+	// 5. S20-04-R01: Cross-dimension "View matching alerts" route jump under KeepAlive clears stale filters & saved view
+	const alertFilterJs = esbuild.transformSync(
+		fs.readFileSync(path.join(repoRoot, 'web/src/views/bubusentry/alerts/useAlertFilters.ts'), 'utf8'),
+		{ loader: 'ts', format: 'cjs' }
+	).code;
+	const alertFilterMod = { exports: {} };
+	new Function('require', 'module', 'exports', alertFilterJs)((id) => (id === 'vue' ? vue : {}), alertFilterMod, alertFilterMod.exports);
+	const mockRoute = vue.reactive({ query: { host: 'db-01' } });
+	const afR01 = alertFilterMod.exports.useAlertFilters({
+		t: (k) => k,
+		route: mockRoute,
+		router: { replace() {} },
+		alertPageSize: 20,
+		checkedAlertIds: vue.ref([]),
+		selectedLabels: vue.ref([]),
+		applyFilters: () => {},
+	});
+	afR01.activeSavedViewId.value = 99;
+	afR01.syncFocusFromRoute();
+	assert.equal(afR01.hostFilter.value, 'db-01');
+	assert.equal(afR01.activeSavedViewId.value, null, 'Route filter jump must clear activeSavedViewId');
+	// Jump from Analytics "Top Noise by Integration" while alerts view is kept alive
+	mockRoute.query = { integration: '5' };
+	afR01.syncFocusFromRoute();
+	assert.deepEqual(afR01.selectedIntegrationIds.value, [5]);
+	assert.equal(afR01.hostFilter.value, '', 'Cross-dimension route jump must clear stale hostFilter');
+	assert.equal(afR01.searchText.value, '', 'Cross-dimension route jump must clear stale searchText');
+	// Jump to "Top Noise by Title"
+	mockRoute.query = { search: 'HighCPU' };
+	afR01.syncFocusFromRoute();
+	assert.equal(afR01.searchText.value, 'HighCPU');
+	assert.deepEqual(afR01.selectedIntegrationIds.value, [], 'Cross-dimension route jump must clear stale selectedIntegrationIds');
+}
+
 await testSprint1907PolicyUiAndCardReceipts();
 await testSprint2001PipelineSimulatorDrawer();
 await testSprint2002ConfigHealthCheck();
 await testSprint2003WorkbenchSpeedPolish();
+await testSprint2004NoiseToRuleAndSilenceSplit();
 console.log('ALL FRONTEND R4 BEHAVIOR TESTS PASSED');
 console.log('ALL FRONTEND R5 BEHAVIOR TESTS PASSED');
 console.log('ALL FRONTEND R6 BEHAVIOR TESTS PASSED');
@@ -7650,3 +7932,4 @@ console.log('ALL FRONTEND SPRINT 19-07 POLICY UI & CARD RECEIPTS TESTS PASSED');
 console.log('ALL FRONTEND SPRINT 20-01 PIPELINE SIMULATOR TESTS PASSED');
 console.log('ALL FRONTEND SPRINT 20-02 CONFIG HEALTH CHECK TESTS PASSED');
 console.log('ALL FRONTEND SPRINT 20-03 WORKBENCH SPEED POLISH TESTS PASSED');
+console.log('ALL FRONTEND SPRINT 20-04 NOISE-TO-RULE & SILENCES SPLIT TESTS PASSED');

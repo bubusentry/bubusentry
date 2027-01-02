@@ -31,6 +31,7 @@ const inhibitSearch = ref('');
 const dialogVisible = ref(false);
 const editingId = ref<number | null>(null);
 const saving = ref(false);
+const prefillSource = ref('');
 const form = reactive({
 	name: '',
 	description: '',
@@ -52,6 +53,7 @@ function isScopeValid(reqWsId: number | null, reqScopeGen: number): boolean {
 function invalidateDialogSession() {
 	dialogSessionSeq += 1;
 	saving.value = false;
+	prefillSource.value = '';
 }
 
 watch(
@@ -101,18 +103,26 @@ async function fetchInhibits(resetPage = false) {
 	}
 }
 
-function openCreate() {
+function openCreate(prefill?: { name?: string; matchers?: MatcherItem[]; sourceLabel?: string }) {
 	if (!props.canConfigure) return;
 	invalidateDialogSession();
 	editingId.value = null;
-	form.name = '';
+	form.name = prefill?.name ? String(prefill.name).trim() : '';
 	form.description = '';
 	form.priority = 100;
 	form.is_active = true;
 	form.source_matchers = [{ key: 'severity', op: '=', value: 'P0' }];
-	form.target_matchers = [{ key: 'severity', op: 'in', value: 'P1,P2,P3' }];
+	form.target_matchers =
+		prefill?.matchers && prefill.matchers.length > 0
+			? prefill.matchers.map((m) => ({
+					key: m.key,
+					op: m.op,
+					value: Array.isArray(m.value) ? m.value.join(',') : m.value,
+				}))
+			: [{ key: 'severity', op: 'in', value: 'P1,P2,P3' }];
 	form.equal_labels = ['host'];
 	form.source_max_age_minutes = 0;
+	prefillSource.value = prefill?.sourceLabel || '';
 	dialogVisible.value = true;
 }
 
@@ -305,6 +315,15 @@ defineExpose({ fetchInhibits, openCreate, resetWorkspaceState, closeDialogs });
 		:title="editingId ? t('message.bubu.inhibits.editInhibitTitle') : t('message.bubu.inhibits.createInhibitTitle')"
 		width="680px"
 	>
+		<el-alert
+			v-if="prefillSource && !editingId"
+			type="info"
+			show-icon
+			:closable="false"
+			style="margin-bottom: 14px"
+			:title="t('message.bubu.workbench.rulePrefill.bannerTitle', { source: prefillSource, count: form.target_matchers.length })"
+			:description="t('message.bubu.workbench.rulePrefill.inhibitBannerDesc')"
+		/>
 		<el-form label-position="top">
 			<el-row :gutter="12">
 				<el-col :span="14">

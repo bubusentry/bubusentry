@@ -1,5 +1,6 @@
 import { defineStore } from 'pinia';
 import { Local } from '/@/utils/storage';
+import { clearRuleDraftPrefill } from '/@/utils/ruleDraftPrefill';
 import { WORKSPACE_STORAGE_KEY } from '/@/api/bubusentry/client';
 import {
 	workspaceApi,
@@ -78,6 +79,7 @@ export const useWorkspaceStore = defineStore('bubusentryWorkspace', {
 	actions: {
 		reset() {
 			this._fetchSeq += 1;
+			clearRuleDraftPrefill();
 			this.currentUser = null;
 			this.workspaces = [];
 			this.activeWorkspaceId = null;
@@ -130,15 +132,21 @@ export const useWorkspaceStore = defineStore('bubusentryWorkspace', {
 			}
 		},
 		setActiveWorkspace(workspaceId: number | null): boolean {
+			const prevId = this.activeWorkspaceId;
 			if (workspaceId === null || workspaceId === undefined) {
+				if (prevId !== null) clearRuleDraftPrefill();
 				this.activeWorkspaceId = null;
 				Local.remove(WORKSPACE_STORAGE_KEY);
 				return false;
 			}
 			if (this.loaded && !this.workspaces.some((w) => w.workspace_id === workspaceId)) {
+				clearRuleDraftPrefill();
 				this.activeWorkspaceId = null;
 				Local.remove(WORKSPACE_STORAGE_KEY);
 				return false;
+			}
+			if (prevId !== workspaceId) {
+				clearRuleDraftPrefill();
 			}
 			this.activeWorkspaceId = workspaceId;
 			this.revokedSelection = false;

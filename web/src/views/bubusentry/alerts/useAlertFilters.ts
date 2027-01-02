@@ -211,7 +211,8 @@ export function useAlertFilters(deps: {
 			route.query.label ||
 			route.query.host ||
 			route.query.search ||
-			route.query.status
+			route.query.status ||
+			route.query.integration
 		) {
 			router.replace({ path: '/bubusentry/alerts' });
 		}
@@ -270,24 +271,28 @@ export function useAlertFilters(deps: {
 		const rawHost = String(route.query.host || '').trim();
 		const rawSearch = String(route.query.search || '').trim();
 		const rawStatus = String(route.query.status || '').trim();
-		if (rawLabel || rawHost || rawSearch || rawStatus) {
-			if (rawLabel) {
-				selectedLabels.value = Array.isArray(rawLabel)
+		const rawIntegration = String(route.query.integration || '').trim();
+		if (rawLabel || rawHost || rawSearch || rawStatus || rawIntegration) {
+			activeSavedViewId.value = null;
+			selectedLabels.value = rawLabel
+				? Array.isArray(rawLabel)
 					? rawLabel.map((v) => String(v || '').trim()).filter(Boolean)
-					: [String(rawLabel).trim()].filter(Boolean);
-				if (!rawHost) hostFilter.value = '';
-			}
-			if (rawHost) {
-				hostFilter.value = rawHost;
-				if (!rawLabel) selectedLabels.value = [];
-			}
-			if (rawSearch) searchText.value = rawSearch;
-			if (rawStatus) {
-				selectedStatuses.value = rawStatus
-					.split(',')
-					.map((s) => s.trim())
-					.filter(Boolean);
-			}
+					: [String(rawLabel).trim()].filter(Boolean)
+				: [];
+			hostFilter.value = rawHost;
+			searchText.value = rawSearch;
+			selectedStatuses.value = rawStatus
+				? rawStatus
+						.split(',')
+						.map((s) => s.trim())
+						.filter(Boolean)
+				: [];
+			selectedIntegrationIds.value = rawIntegration
+				? rawIntegration
+						.split(',')
+						.map((v) => Number(v.trim()))
+						.filter((n) => Number.isFinite(n) && n > 0)
+				: [];
 		}
 	}
 

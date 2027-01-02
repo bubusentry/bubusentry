@@ -29,7 +29,21 @@ const resolvedAddLabel = computed(() => props.addLabel || `+ ${t('message.bubu.m
 const resolvedKeyPlaceholder = computed(() => props.keyPlaceholder || t('message.bubu.matcher.fieldPlaceholder'));
 const resolvedValuePlaceholder = computed(() => props.valuePlaceholder || t('message.bubu.matcher.valuePlaceholder'));
 
-const commonKeys = ['severity', 'service', 'env', 'host', 'ip', 'cluster', 'alertname', 'title', 'source', 'region'];
+const commonKeys = [
+	'severity',
+	'service',
+	'env',
+	'host',
+	'ip',
+	'cluster',
+	'alertname',
+	'title',
+	'integration_id',
+	'integration_name',
+	'adapter_type',
+	'source',
+	'region',
+];
 const operatorOptions = computed(() => [
 	{ label: t('message.bubu.matcher.opEq'), value: '=' },
 	{ label: t('message.bubu.matcher.opNeq'), value: '!=' },

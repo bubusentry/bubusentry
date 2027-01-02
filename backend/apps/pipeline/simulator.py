@@ -643,6 +643,10 @@ def simulate_alert_pipeline(
                 workspace_id=workspace.id,
                 integration_id=integration.id,
             )
+            mapped["normalized"].setdefault("integration_id", str(integration.id) if getattr(integration, "id", None) else "")
+            mapped["normalized"].setdefault("integration_name", getattr(integration, "name", "") or "")
+            mapped["normalized"].setdefault("source", getattr(integration, "name", "") or "")
+            mapped["normalized"].setdefault("adapter_type", getattr(integration, "adapter_type", "") or "")
             norm_stage = {
                 "executed": True,
                 "adapter_type": integration.adapter_type,
@@ -685,6 +689,10 @@ def simulate_alert_pipeline(
             "status": alert.status,
             "host": alert.host or "",
             "external_url": alert.external_url or "",
+            "integration_id": str(alert.integration_id) if alert.integration_id else "",
+            "integration_name": alert.integration.name if alert.integration else "",
+            "source": alert.integration.name if alert.integration else "",
+            "adapter_type": alert.integration.adapter_type if alert.integration else "",
             "labels": dict(alert.labels_json or {}),
             "dedup_key": str(getattr(alert, "dedup_key", "") or f"{alert.title}|{alert.host or ''}"),
             "fingerprint": alert.fingerprint,
@@ -729,6 +737,8 @@ def simulate_alert_pipeline(
         fp = str(ev.get("fingerprint") or "").strip() or hashlib.sha256(
             f"{workspace.id}:sim:{dedup_key}".encode("utf-8")
         ).hexdigest()
+        raw_integ_id = ev.get("integration_id")
+        integ_id_str = "" if raw_integ_id in (None, "") or isinstance(raw_integ_id, bool) else str(raw_integ_id).strip()
         norm = {
             "title": title,
             "description": str(ev.get("description") or ""),
@@ -736,6 +746,10 @@ def simulate_alert_pipeline(
             "status": str(ev.get("status") or "firing").lower(),
             "host": host,
             "external_url": "",
+            "integration_id": integ_id_str,
+            "integration_name": str(ev.get("integration_name") or ""),
+            "source": str(ev.get("source") or ev.get("integration_name") or ""),
+            "adapter_type": str(ev.get("adapter_type") or ""),
             "labels": labels,
             "dedup_key": dedup_key,
             "fingerprint": fp,
