@@ -132,6 +132,17 @@ async function ensureOptionsLoaded() {
 	}
 }
 
+function fillSampleNormalizedEvent() {
+	normalizedForm.title = 'api-gateway HTTP 5xx error rate elevated';
+	normalizedForm.severity = 'P1';
+	normalizedForm.status = 'firing';
+	normalizedForm.host = 'api-node-01';
+	normalizedForm.labels = {
+		service: 'api-gateway',
+		env: 'prod',
+	};
+}
+
 function loadSampleForIntegration(intId?: number | null) {
 	const targetId = intId ?? selectedIntegrationId.value;
 	const item = integrations.value.find((i) => i.id === targetId);
@@ -357,6 +368,11 @@ defineExpose({ open, openForIntegration, openForAlert });
 						</template>
 
 						<template v-else>
+							<div class="sample-bar">
+								<el-button link type="primary" size="small" @click="fillSampleNormalizedEvent">
+									{{ t('message.bubu.simulator.fillSampleEventBtn') }}
+								</el-button>
+							</div>
 							<el-form-item :label="t('message.bubu.simulator.titleLabel')">
 								<el-input v-model="normalizedForm.title" :placeholder="t('message.bubu.simulator.titlePlaceholder')" />
 							</el-form-item>
@@ -484,6 +500,11 @@ defineExpose({ open, openForIntegration, openForAlert });
 	display: flex;
 	gap: 8px;
 	width: 100%;
+}
+.sample-bar {
+	display: flex;
+	justify-content: flex-end;
+	margin-bottom: -6px;
 }
 .two-col {
 	display: grid;

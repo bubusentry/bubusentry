@@ -11,6 +11,7 @@ import { actionItemApi, type ActionItemSummary } from '/@/api/bubusentry/insight
 import { notificationApi, oncallApi, type MyShiftsResponse } from '/@/api/bubusentry/oncall';
 import { pipelineApi, type ConfigHealthResponse } from '/@/api/bubusentry/pipeline';
 import { useWorkspaceStore } from '/@/stores/workspace';
+import { configHealthCheckLabel } from '/@/utils/configHealthI18n';
 import HomeConfigHealthCard from './HomeConfigHealthCard.vue';
 import HomeKpiStrip, { type HomeAlertSummary } from './HomeKpiStrip.vue';
 import HomeMyIncidentsCard, { type HomeIncidentRow, type HomeIncidentScope } from './HomeMyIncidentsCard.vue';
@@ -304,6 +305,17 @@ function openOncallCenter() {
 	router.push('/bubusentry/oncall');
 }
 
+const HEALTH_CHECK_ORDER = ['routing', 'escalation', 'oncall', 'identity', 'gateway', 'integration'] as const;
+
+const healthyCheckItems = computed(() => {
+	const checks = configHealth.value?.checks || {};
+	return HEALTH_CHECK_ORDER.map((key) => ({
+		key,
+		label: configHealthCheckLabel(t, key),
+		checked: Number(checks[key]?.checked ?? 0),
+	}));
+});
+
 function openAnalytics() {
 	router.push('/bubusentry/analytics');
 }
@@ -338,16 +350,44 @@ defineExpose({ loadDashboard, resetWorkspaceState });
 				<p class="home-subtitle">{{ t('message.bubu.home.subtitle') }}</p>
 			</div>
 			<div class="home-header-actions">
-				<el-tooltip
+				<el-popover
 					v-if="workspaceStore.activeWorkspaceId && configHealth?.healthy"
-					:content="t('message.bubu.configHealth.healthyTooltip', { ms: configHealth.duration_ms })"
-					placement="bottom"
+					placement="bottom-end"
+					:width="320"
+					trigger="click"
 				>
-					<el-tag type="success" effect="light" round class="home-health-pill">
-						<el-icon style="margin-right: 3px; vertical-align: -2px"><CircleCheck /></el-icon>
-						{{ t('message.bubu.configHealth.healthyBadge') }}
-					</el-tag>
-				</el-tooltip>
+					<template #reference>
+						<button
+							type="button"
+							class="home-health-pill-btn"
+							:title="t('message.bubu.configHealth.healthyTooltip', { ms: configHealth.duration_ms })"
+						>
+							<el-icon class="home-health-pill-icon"><CircleCheck /></el-icon>
+							<span>{{ t('message.bubu.configHealth.healthyBadge') }}</span>
+						</button>
+					</template>
+					<div class="health-pop">
+						<div class="health-pop-head">
+							<span class="health-pop-title">{{ t('message.bubu.configHealth.healthyPopoverTitle') }}</span>
+							<span class="health-pop-ms">
+								{{ t('message.bubu.configHealth.healthyPopoverDuration', { ms: configHealth.duration_ms }) }}
+							</span>
+						</div>
+						<div class="health-pop-list">
+							<div v-for="item in healthyCheckItems" :key="item.key" class="health-pop-row">
+								<span class="health-pop-name">{{ item.label }}</span>
+								<span class="health-pop-right">
+									<span class="health-pop-count">
+										{{ t('message.bubu.configHealth.healthyCheckedCount', { count: item.checked }) }}
+									</span>
+									<el-tag size="small" type="success" effect="light">
+										{{ t('message.bubu.configHealth.healthyCheckPassed') }}
+									</el-tag>
+								</span>
+							</div>
+						</div>
+					</div>
+				</el-popover>
 				<el-button @click="openAnalytics">
 					<el-icon><DataAnalysis /></el-icon>
 					{{ t('message.bubu.home.openAnalyticsBtn') }}
@@ -454,6 +494,82 @@ defineExpose({ loadDashboard, resetWorkspaceState });
 	display: flex;
 	align-items: center;
 	gap: 8px;
+}
+
+.home-health-pill-btn {
+	display: inline-flex;
+	align-items: center;
+	gap: 5px;
+	height: 28px;
+	padding: 0 11px;
+	border-radius: 999px;
+	border: 1px solid var(--el-color-success-light-5);
+	background: var(--el-color-success-light-9);
+	color: var(--el-color-success-dark-2, var(--el-color-success));
+	font-size: 12.5px;
+	font-weight: 500;
+	cursor: pointer;
+	transition: border-color 0.15s ease, background-color 0.15s ease;
+
+	&:hover {
+		border-color: var(--el-color-success);
+		background: var(--el-color-success-light-8);
+	}
+}
+
+.home-health-pill-icon {
+	font-size: 14px;
+}
+
+.health-pop-head {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: 8px;
+	padding-bottom: 8px;
+	margin-bottom: 6px;
+	border-bottom: 1px solid var(--el-border-color-lighter);
+}
+
+.health-pop-title {
+	font-size: 13px;
+	font-weight: 600;
+	color: var(--el-text-color-primary);
+}
+
+.health-pop-ms {
+	font-size: 11.5px;
+	color: var(--el-text-color-secondary);
+}
+
+.health-pop-list {
+	display: flex;
+	flex-direction: column;
+	gap: 6px;
+}
+
+.health-pop-row {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: 8px;
+	font-size: 12.5px;
+}
+
+.health-pop-name {
+	color: var(--el-text-color-regular);
+}
+
+.health-pop-right {
+	display: inline-flex;
+	align-items: center;
+	gap: 6px;
+	flex-shrink: 0;
+}
+
+.health-pop-count {
+	font-size: 11.5px;
+	color: var(--el-text-color-secondary);
 }
 
 .home-main-grid {

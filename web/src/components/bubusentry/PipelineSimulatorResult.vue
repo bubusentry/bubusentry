@@ -1,6 +1,8 @@
 <script setup lang="ts">
 import { computed } from 'vue';
 import { useI18n } from 'vue-i18n';
+import { ElMessage } from 'element-plus';
+import { CopyDocument } from '@element-plus/icons-vue';
 import type { SimulatedEventResult } from '/@/api/bubusentry/pipeline';
 import { pluginName } from '/@/utils/pluginI18n';
 
@@ -29,6 +31,68 @@ const verdictMeta = computed<{ label: string; type: 'success' | 'warning' | 'dan
 
 const addedLabelEntries = computed(() => Object.entries(props.event.stage_2_enrichment.diff_added_or_updated || {}));
 const cmdbEntries = computed(() => Object.entries(props.event.stage_6_card_preview?.cmdb_summary || {}));
+
+const stage1StatusMeta = computed<{ label: string; type: 'danger' | 'success' | 'info' }>(() => {
+	const s = String(props.event.stage_1_normalize.status || '').toLowerCase();
+	if (s === 'resolved') {
+		return { label: t('message.bubu.simulator.statusResolvedShort'), type: 'success' };
+	}
+	if (s === 'firing') {
+		return { label: t('message.bubu.simulator.statusFiringShort'), type: 'danger' };
+	}
+	return { label: s || '-', type: 'info' };
+});
+
+function formatTraceStatus(status: string): { label: string; type: 'success' | 'warning' | 'danger' | 'info' } {
+	const map: Record<string, { key: string; type: 'success' | 'warning' | 'danger' | 'info' }> = {
+		matched: { key: 'message.bubu.simulator.traceStatusMatched', type: 'success' },
+		miss: { key: 'message.bubu.simulator.traceStatusMiss', type: 'info' },
+		no_key: { key: 'message.bubu.simulator.traceStatusNoKey', type: 'info' },
+		skipped: { key: 'message.bubu.simulator.traceStatusSkipped', type: 'info' },
+		skipped_http_disabled: { key: 'message.bubu.simulator.traceStatusSkippedHttpDisabled', type: 'warning' },
+		skipped_non_readonly_method: { key: 'message.bubu.simulator.traceStatusSkippedNonReadonly', type: 'warning' },
+		cache_hit: { key: 'message.bubu.simulator.traceStatusCacheHit', type: 'success' },
+		cache_miss_cached: { key: 'message.bubu.simulator.traceStatusCacheMissCached', type: 'info' },
+		http_hit: { key: 'message.bubu.simulator.traceStatusHttpHit', type: 'success' },
+		not_found: { key: 'message.bubu.simulator.traceStatusNotFound', type: 'info' },
+		circuit_open: { key: 'message.bubu.simulator.traceStatusCircuitOpen', type: 'warning' },
+		degraded: { key: 'message.bubu.simulator.traceStatusDegraded', type: 'danger' },
+	};
+	const hit = map[status];
+	return hit ? { label: t(hit.key), type: hit.type } : { label: status || '-', type: 'info' };
+}
+
+function formatTraceReason(tr: Record<string, any>): string {
+	if (tr.status === 'skipped_http_disabled') {
+		return t('message.bubu.simulator.traceReasonSkippedHttpDisabled');
+	}
+	return String(tr.reason || '');
+}
+
+const noiseOutcomeLabel = computed(() => {
+	const map: Record<string, string> = {
+		passed: t('message.bubu.simulator.noiseOutcomePassed'),
+		dropped: t('message.bubu.simulator.noiseOutcomeDropped'),
+		silenced: t('message.bubu.simulator.noiseOutcomeSilenced'),
+		inhibited: t('message.bubu.simulator.noiseOutcomeInhibited'),
+	};
+	return map[props.event.stage_3_noise_reduction.outcome] || props.event.stage_3_noise_reduction.outcome;
+});
+
+function truncateMiddleOrHead(val: string, head = 12): string {
+	if (!val || val.length <= head + 4) return val;
+	return `${val.slice(0, head)}…`;
+}
+
+async function copyFullValue(val: string) {
+	if (!val) return;
+	try {
+		await navigator.clipboard?.writeText(val);
+		ElMessage.success(t('message.bubu.simulator.copiedHint'));
+	} catch {
+		// ignore clipboard permission errors
+	}
+}
 </script>
 
 <template>
@@ -63,7 +127,7 @@ const cmdbEntries = computed(() => Object.entries(props.event.stage_6_card_previ
 		<section class="stage-card">
 			<header class="stage-head">
 				<span>{{ t('message.bubu.simulator.stage1Title') }}</span>
-				<el-tag size="small" effect="plain">{{ event.stage_1_normalize.status }}</el-tag>
+				<el-tag size="small" :type="stage1StatusMeta.type" effect="light">{{ stage1StatusMeta.label }}</el-tag>
 			</header>
 			<p v-if="!event.stage_1_normalize.executed" class="muted-hint">
 				{{ t('message.bubu.simulator.skippedNormalizeHint') }}
@@ -116,8 +180,10 @@ const cmdbEntries = computed(() => Object.entries(props.event.stage_6_card_previ
 				<div class="trace-list">
 					<div v-for="(tr, idx) in event.stage_2_enrichment.source_traces" :key="idx" class="trace-item">
 						<span class="trace-name">{{ tr.name || tr.source_type }}</span>
-						<el-tag size="small" effect="plain">{{ tr.status }}</el-tag>
-						<span v-if="tr.reason" class="trace-reason">{{ tr.reason }}</span>
+						<el-tag size="small" :type="formatTraceStatus(tr.status).type" effect="light">
+							{{ formatTraceStatus(tr.status).label }}
+						</el-tag>
+						<span v-if="formatTraceReason(tr)" class="trace-reason">{{ formatTraceReason(tr) }}</span>
 					</div>
 				</div>
 			</div>
@@ -140,7 +206,7 @@ const cmdbEntries = computed(() => Object.entries(props.event.stage_6_card_previ
 					:type="event.stage_3_noise_reduction.blocked_routing ? 'warning' : 'success'"
 					effect="light"
 				>
-					{{ event.stage_3_noise_reduction.outcome }}
+					{{ noiseOutcomeLabel }}
 				</el-tag>
 			</header>
 			<p class="stage-text">
@@ -183,9 +249,20 @@ const cmdbEntries = computed(() => Object.entries(props.event.stage_6_card_previ
 						<span class="kv-k">{{ t('message.bubu.simulator.effectiveOwnerLabel') }}:</span>
 						<span>{{ event.stage_4_routing.effective_assignee || event.stage_4_routing.effective_team || t('message.bubu.simulator.unassignedLabel') }}</span>
 					</div>
-					<div v-if="event.stage_4_routing.group_key" class="kv-wide">
+					<div v-if="event.stage_4_routing.group_key" class="kv-wide kv-copy-row">
 						<span class="kv-k">{{ t('message.bubu.simulator.groupKeyLabel') }}:</span>
-						<code class="mono">{{ event.stage_4_routing.group_key }}</code>
+						<el-tooltip :content="event.stage_4_routing.group_key" placement="top">
+							<code class="mono mono-hash">{{ truncateMiddleOrHead(event.stage_4_routing.group_key, 12) }}</code>
+						</el-tooltip>
+						<el-button
+							link
+							size="small"
+							type="primary"
+							:title="t('message.bubu.simulator.copyValueBtn')"
+							@click="copyFullValue(event.stage_4_routing.group_key)"
+						>
+							<el-icon><CopyDocument /></el-icon>
+						</el-button>
 					</div>
 					<div v-if="event.stage_4_routing.target_incident">
 						<span class="kv-k">{{ t('message.bubu.simulator.targetIncidentLabel') }}:</span>
@@ -372,6 +449,40 @@ const cmdbEntries = computed(() => Object.entries(props.event.stage_6_card_previ
 }
 .sim-alert {
 	margin: 0;
+	border: 1px solid #f59e0b;
+	background: #fffbeb;
+	--el-alert-title-font-size: 13px;
+	:deep(.el-alert__title) {
+		color: #92400e;
+		font-weight: 600;
+	}
+	:deep(.el-alert__icon) {
+		color: #d97706;
+	}
+	:deep(.el-alert__description) {
+		color: #78350f;
+	}
+}
+:global(html.dark) .sim-alert {
+	border-color: rgba(245, 158, 11, 0.45);
+	background: rgba(245, 158, 11, 0.14);
+	:deep(.el-alert__title) {
+		color: #fde68a;
+	}
+	:deep(.el-alert__description) {
+		color: #fef3c7;
+	}
+}
+.kv-copy-row {
+	display: inline-flex;
+	align-items: center;
+	gap: 4px;
+}
+.mono-hash {
+	padding: 1px 6px;
+	border-radius: 4px;
+	background: var(--ah-surface-subtle, #f3f4f6);
+	border: 1px solid var(--ah-border, #e5e7eb);
 }
 .warn-list {
 	margin: 4px 0 0;

@@ -27,7 +27,7 @@ export default {
 				allLoaded: 'All {count} alerts loaded',
 			},
 			filters: {
-				searchPlaceholder: 'Search title, host, or label (e.g. owner=ops)',
+				searchPlaceholder: 'Search title, host, or label',
 				hostPlaceholder: 'Host / IP',
 				sourcePlaceholder: 'Alert Source',
 				severityPlaceholder: 'Severity',

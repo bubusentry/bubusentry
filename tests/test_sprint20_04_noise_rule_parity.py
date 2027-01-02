@@ -295,3 +295,69 @@ def test_integration_id_isolates_duplicate_named_integrations_and_preview_parity
             preview_b = client.post("/api/v1/routing-rules/preview/", live_b["normalized"], format="json")
             assert preview_b.status_code == 200 and preview_b.json()["matched"] is False
         rule.delete()
+
+
+@pytest.mark.django_db
+def test_routing_rule_notify_channels_info_exposes_is_active():
+    """UX-02: RoutingRuleSerializer.notify_channels_info must expose is_active for disabled channel badges."""
+    from rest_framework.test import APIClient
+    from apps.notifications.models import NotificationChannel
+
+    owner, ws, team, _integ, _payload = _setup_workspace_and_integration("ux02-ch")
+    ch_on = NotificationChannel.objects.create(
+        workspace=ws,
+        name="Active Webhook",
+        channel_type="webhook",
+        config={"url": "https://example.invalid/on"},
+        is_active=True,
+    )
+    ch_off = NotificationChannel.objects.create(
+        workspace=ws,
+        name="Disabled Webhook",
+        channel_type="webhook",
+        config={"url": "https://example.invalid/off"},
+        is_active=False,
+    )
+    rule = RoutingRule.objects.create(
+        workspace=ws,
+        name="UX-02 Channel Rule",
+        priority=10,
+        is_default=True,
+        matchers=[],
+        target_type=RoutingTargetType.TEAM,
+        target_team=team,
+        notify_channel_ids=[ch_on.id, ch_off.id],
+        is_active=True,
+    )
+    client = APIClient()
+    client.force_authenticate(user=owner)
+    client.credentials(HTTP_X_WORKSPACE_ID=str(ws.id))
+    resp = client.get(f"/api/v1/routing-rules/{rule.id}/")
+    assert resp.status_code == 200
+    info = {c["id"]: c for c in resp.json()["notify_channels_info"]}
+    assert info[ch_on.id]["is_active"] is True
+    assert info[ch_off.id]["is_active"] is False
+
+    # Same contract for OnCallSchedule list & retrieve (both context cache and serializer fallback)
+    from apps.oncall.models import OnCallSchedule
+
+    sched = OnCallSchedule.objects.create(
+        workspace=ws,
+        name="UX-02 Schedule",
+        team=team,
+        notify_channel_ids=[ch_on.id, ch_off.id],
+        is_active=True,
+    )
+    list_resp = client.get("/api/v1/oncall/schedules/")
+    assert list_resp.status_code == 200
+    rows = list_resp.json().get("results", list_resp.json())
+    row = next(r for r in rows if r["id"] == sched.id)
+    s_info = {c["id"]: c for c in row["notify_channels_info"]}
+    assert s_info[ch_on.id]["is_active"] is True
+    assert s_info[ch_off.id]["is_active"] is False
+
+    detail_resp = client.get(f"/api/v1/oncall/schedules/{sched.id}/")
+    assert detail_resp.status_code == 200
+    d_info = {c["id"]: c for c in detail_resp.json()["notify_channels_info"]}
+    assert d_info[ch_on.id]["is_active"] is True
+    assert d_info[ch_off.id]["is_active"] is False

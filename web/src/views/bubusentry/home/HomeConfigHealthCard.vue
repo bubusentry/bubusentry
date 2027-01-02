@@ -11,7 +11,7 @@ import {
 	resolveConfigHealthAction,
 } from '/@/utils/configHealthI18n';
 
-const COLLAPSE_PREVIEW_LIMIT = 4;
+const COLLAPSE_PREVIEW_LIMIT = 3;
 
 const props = defineProps<{
 	health: ConfigHealthResponse | null;
@@ -193,7 +193,7 @@ defineExpose({ visible, expanded, getIssueAction, navigateToIssue });
 	align-items: center;
 	justify-content: space-between;
 	gap: 10px;
-	padding: 9px 14px;
+	padding: 7px 14px;
 	flex-wrap: wrap;
 }
 
@@ -230,10 +230,10 @@ defineExpose({ visible, expanded, getIssueAction, navigateToIssue });
 
 .health-item {
 	display: flex;
-	align-items: center;
+	align-items: flex-start;
 	justify-content: space-between;
 	gap: 10px;
-	padding: 6px 0;
+	padding: 5px 0;
 	border-bottom: 1px dashed var(--el-border-color-extra-light);
 
 	&:last-child {
@@ -243,22 +243,26 @@ defineExpose({ visible, expanded, getIssueAction, navigateToIssue });
 
 .health-item-main {
 	display: flex;
-	align-items: center;
+	align-items: flex-start;
 	gap: 6px;
 	min-width: 0;
 	flex: 1;
-	flex-wrap: wrap;
+	flex-wrap: nowrap;
 }
 
 .health-sev-tag,
 .health-domain-tag {
 	flex-shrink: 0;
+	margin-top: 1px;
 }
 
 .health-item-text {
+	flex: 1;
+	min-width: 0;
 	font-size: 12.5px;
 	color: var(--el-text-color-regular);
 	line-height: 1.45;
+	word-break: break-word;
 }
 
 .health-fix-btn {

@@ -239,9 +239,15 @@ defineExpose({ refreshAiPanel });
 						{{ t('message.bubu.alerts.actions.attachToIncident') }}
 					</el-button>
 				</template>
-				<el-button v-if="canHandle" size="small" type="primary" plain @click="emit('open-quick-silence')">
-					{{ t('message.bubu.alerts.actions.quickSilence') }}
-				</el-button>
+				<el-tooltip
+					v-if="canHandle"
+					:content="t('message.bubu.workbench.rulePrefill.quickSilenceTooltip')"
+					placement="top"
+				>
+					<el-button size="small" type="primary" plain @click="emit('open-quick-silence')">
+						{{ t('message.bubu.alerts.actions.quickSilence') }}
+					</el-button>
+				</el-tooltip>
 				<el-dropdown
 					v-if="canHandle || canConfigure"
 					trigger="click"
@@ -249,15 +255,26 @@ defineExpose({ refreshAiPanel });
 					@command="(cmd: RuleDraftTarget) => handleCreateRuleFromAlert(cmd)"
 				>
 					<el-button size="small" plain>
-						{{ t('message.bubu.workbench.rulePrefill.entryBtn') }}
+						{{
+							selectedLabels.length > 0
+								? t('message.bubu.workbench.rulePrefill.entryBtnWithLabels', { count: selectedLabels.length })
+								: t('message.bubu.workbench.rulePrefill.entryBtn')
+						}}
 						<el-icon class="el-icon--right"><ArrowDown /></el-icon>
 					</el-button>
 					<template #dropdown>
 						<el-dropdown-menu>
-							<el-dropdown-item v-if="canHandle" command="silence">
+							<el-dropdown-item disabled class="rule-prefill-menu-hint">
+								{{
+									selectedLabels.length > 0
+										? t('message.bubu.workbench.rulePrefill.menuHintSelectedLabels', { count: selectedLabels.length })
+										: t('message.bubu.workbench.rulePrefill.menuHintAutoLabels')
+								}}
+							</el-dropdown-item>
+							<el-dropdown-item v-if="canHandle" divided command="silence">
 								{{ t('message.bubu.workbench.rulePrefill.createSilence') }}
 							</el-dropdown-item>
-							<el-dropdown-item v-if="canConfigure" command="inhibit">
+							<el-dropdown-item v-if="canConfigure" :divided="!canHandle" command="inhibit">
 								{{ t('message.bubu.workbench.rulePrefill.createInhibit') }}
 							</el-dropdown-item>
 							<el-dropdown-item v-if="canConfigure" command="drop">

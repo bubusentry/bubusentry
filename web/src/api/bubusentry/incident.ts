@@ -91,7 +91,7 @@ export interface RoutingRuleItem {
 	target_roles_info?: Array<{ id: number; name: string; key: string }>;
 	target_user_ids: number[];
 	notify_channel_ids: number[];
-	notify_channels_info?: Array<{ id: number; name: string; channel_type: string }>;
+	notify_channels_info?: Array<{ id: number; name: string; channel_type: string; is_active?: boolean }>;
 	effective_channel_count?: number;
 	auto_resolve_on_alerts_resolved: boolean;
 	notify_on_ack?: boolean;

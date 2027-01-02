@@ -27,7 +27,7 @@ export default {
 				allLoaded: '已加载全部 {count} 条告警',
 			},
 			filters: {
-				searchPlaceholder: '搜索标题 / 主机 / 标签（如 owner=ops）',
+				searchPlaceholder: '搜索标题 / 主机 / 标签',
 				hostPlaceholder: '过滤主机 IP',
 				sourcePlaceholder: '告警来源',
 				severityPlaceholder: '告警级别',

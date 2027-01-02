@@ -98,7 +98,10 @@ const { t } = useI18n();
 				{{ t('message.bubu.domain.actions.refresh') }}
 			</el-button>
 			<el-tooltip :content="t('message.bubu.workbench.shortcuts.entryTooltip')" placement="bottom">
-				<el-button size="small" plain @click="emit('open-shortcuts')">?</el-button>
+				<el-button size="small" plain class="shortcut-trigger-btn" @click="emit('open-shortcuts')">
+					<kbd class="kbd-chip">?</kbd>
+					<span>{{ t('message.bubu.workbench.shortcuts.entryBtn') }}</span>
+				</el-button>
 			</el-tooltip>
 		</div>
 	</header>
@@ -175,5 +178,25 @@ const { t } = useI18n();
 	&.unhandled strong {
 		color: var(--ah-accent-link, #2563eb);
 	}
+}
+.shortcut-trigger-btn {
+	display: inline-flex;
+	align-items: center;
+	gap: 4px;
+}
+.kbd-chip {
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	min-width: 16px;
+	height: 16px;
+	padding: 0 4px;
+	border-radius: 4px;
+	border: 1px solid var(--el-border-color);
+	background: var(--el-fill-color-light);
+	font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+	font-size: 11px;
+	font-weight: 600;
+	line-height: 1;
 }
 </style>

@@ -6364,6 +6364,7 @@ async function testHomeResponderWorkbenchAndRouting() {
 		'element-plus': { ElMessage: { success() {}, warning() {}, error() {} } },
 		'@element-plus/icons-vue': iconsProxy,
 		'/@/stores/workspace': { useWorkspaceStore: () => wsState },
+		'/@/utils/configHealthI18n': { configHealthCheckLabel: (_t, k) => k },
 		'/@/api/bubusentry/incident': {
 			incidentApi: {
 				mySummary: () => (wsState.activeWorkspaceId === 1 ? ws1Summary.promise : ws2Summary.promise),
@@ -7173,6 +7174,7 @@ async function testSprint2002ConfigHealthCheck() {
 		},
 		'@element-plus/icons-vue': iconsProxy,
 		'/@/stores/workspace': { useWorkspaceStore: () => wsState },
+		'/@/utils/configHealthI18n': { configHealthCheckLabel: (_t, k) => k },
 		'/@/utils/configHealthI18n': i18nHelpers,
 		'/@/api/bubusentry/pipeline': {
 			pipelineApi: {
@@ -7561,6 +7563,7 @@ async function testSprint2003WorkbenchSpeedPolish() {
 		'element-plus': { ElMessage: { success() {}, warning() {} }, ElMessageBox: { confirm: async () => {} } },
 		'@element-plus/icons-vue': iconsProxy,
 		'/@/stores/workspace': { useWorkspaceStore: () => wsState },
+		'/@/utils/configHealthI18n': { configHealthCheckLabel: (_t, k) => k },
 		'/@/api/bubusentry/workspace': {
 			savedViewApi: {
 				list: () => (wsState.activeWorkspaceId === 1 ? ws1Req.promise : ws2Req.promise),
@@ -7902,11 +7905,218 @@ async function testSprint2004NoiseToRuleAndSilenceSplit() {
 	assert.deepEqual(afR01.selectedIntegrationIds.value, [], 'Cross-dimension route jump must clear stale selectedIntegrationIds');
 }
 
+// =========================================================================
+// Test 27 (Sprint 20 UX Polish): UX-01..UX-07 Walkthrough Fixes
+// =========================================================================
+async function testSprint20UxWalkthroughPolish() {
+	const vue = require('vue');
+	const { parse: parseSfc, compileScript } = require('@vue/compiler-sfc');
+	const compileLocal = (relPath, mocks) => {
+		const raw = fs.readFileSync(path.join(repoRoot, relPath), 'utf8');
+		const { descriptor } = parseSfc(raw, { filename: relPath });
+		const compiled = compileScript(descriptor, { id: relPath });
+		const js = esbuild.transformSync(compiled.content, { loader: 'ts', format: 'cjs' }).code;
+		const mod = { exports: {} };
+		new Function('require', 'module', 'exports', js)(
+			(id) => {
+				if (id in mocks) return mocks[id];
+				throw new Error(`Unexpected import ${id} in ${relPath}`);
+			},
+			mod,
+			mod.exports
+		);
+		const comp = mod.exports.default || mod.exports;
+		comp.render = () => vue.h('div');
+		return comp;
+	};
+	const renderer = vue.createRenderer({
+		patchProp() {},
+		insert() {},
+		remove() {},
+		createElement: () => ({}),
+		createText: () => ({}),
+		createComment: () => ({}),
+		setText() {},
+		setElementText() {},
+		parentNode: () => null,
+		nextSibling: () => null,
+	});
+
+	// 1. i18n parity check across all 5 touched domains (workbench, routing, simulator, configHealth, alerts)
+	const loadTsObj = (src) => {
+		const js = esbuild.transformSync(src.replace(/export\s+default/, 'module.exports ='), { loader: 'ts', format: 'cjs' }).code;
+		const m = { exports: {} };
+		new Function('module', 'exports', js)(m, m.exports);
+		return m.exports;
+	};
+	const flatten = (obj, prefix = '') => {
+		const out = {};
+		for (const [k, v] of Object.entries(obj || {})) {
+			const nk = prefix ? `${prefix}.${k}` : k;
+			if (v && typeof v === 'object' && !Array.isArray(v)) Object.assign(out, flatten(v, nk));
+			else out[nk] = String(v);
+		}
+		return out;
+	};
+	for (const domain of ['workbench', 'routing', 'simulator', 'configHealth', 'alerts', 'oncall']) {
+		const zh = flatten(loadTsObj(fs.readFileSync(path.join(repoRoot, `web/src/i18n/pages/bubusentry/${domain}/zh-cn.ts`), 'utf8')));
+		const en = flatten(loadTsObj(fs.readFileSync(path.join(repoRoot, `web/src/i18n/pages/bubusentry/${domain}/en.ts`), 'utf8')));
+		assert.deepEqual(Object.keys(zh).sort(), Object.keys(en).sort(), `${domain} zh-cn and en i18n keys must match 100%`);
+		for (const k of Object.keys(zh)) {
+			const zhVars = [...zh[k].matchAll(/\{(\w+)\}/g)].map((m) => m[1]).sort();
+			const enVars = [...en[k].matchAll(/\{(\w+)\}/g)].map((m) => m[1]).sort();
+			assert.deepEqual(zhVars, enVars, `${domain} i18n interpolation vars mismatch on ${k}`);
+			assert.equal(/[\u4e00-\u9fff]/.test(en[k]), false, `${domain} en key ${k} must not contain Chinese`);
+		}
+	}
+
+	// 2. UX-01: SavedViewsBar toggle-off active view, dblclick suppresses apply, empty filter guard, visible edit/delete icons
+	const wsState = vue.reactive({ activeWorkspaceId: 1 });
+	const iconsProxy = new Proxy({}, { get: () => vue.defineComponent({ render: () => vue.h('span') }) });
+	const warnCalls = [];
+	const svComp = compileLocal('web/src/components/bubusentry/SavedViewsBar.vue', {
+		vue,
+		'vue-i18n': { useI18n: () => ({ t: (k) => k }) },
+		'element-plus': {
+			ElMessage: { success() {}, warning(m) { warnCalls.push(m); } },
+			ElMessageBox: { confirm: async () => {} },
+		},
+		'@element-plus/icons-vue': iconsProxy,
+		'/@/stores/workspace': { useWorkspaceStore: () => wsState },
+		'/@/api/bubusentry/workspace': {
+			savedViewApi: {
+				list: async () => [
+					{ id: 11, name: 'My P0 View', scope: 'personal', filters_json: { severities: ['P0'] }, can_edit: true, is_pinned: false },
+				],
+				create: async (d) => ({ id: 99, ...d }),
+				update: async (id, d) => ({ id, ...d }),
+				remove: async () => {},
+			},
+		},
+	});
+	const emittedApplies = [];
+	const emittedClears = [];
+	const activeIdState = vue.ref(null);
+	const filtersState = vue.ref({ severities: [], statuses: [], search: '', host: '' });
+	let svExposed = null;
+	const svRoot = vue.defineComponent({
+		setup() {
+			const r = vue.ref(null);
+			vue.onMounted(() => { svExposed = r.value; });
+			return () =>
+				vue.h(svComp, {
+					ref: r,
+					pageType: 'alerts',
+					canManageWorkspace: true,
+					currentFilters: filtersState.value,
+					activeViewId: activeIdState.value,
+					'onUpdate:activeViewId': (v) => { activeIdState.value = v; },
+					onApply: (f, v) => emittedApplies.push({ f, id: v.id }),
+					onClear: () => emittedClears.push(true),
+				});
+		},
+	});
+	const svApp = renderer.createApp(svRoot);
+	svApp.mount({});
+	await new Promise((r) => setTimeout(r, 20));
+	// Empty filter guard
+	assert.equal(svExposed.hasMeaningfulFilters, false, 'Empty alert filters must report hasMeaningfulFilters=false');
+	svExposed.openCreate();
+	assert.equal(warnCalls.length, 1, 'openCreate with empty filters must warn instead of opening empty create');
+	filtersState.value = { severities: ['P0'] };
+	await vue.nextTick();
+	assert.equal(svExposed.hasMeaningfulFilters, true, 'Non-empty severity filter must enable Save View');
+	// Double-click editable pill must NOT fire list apply
+	const v11 = svExposed.views[0];
+	svExposed.handlePillClick(v11, { detail: 1 });
+	svExposed.handlePillClick(v11, { detail: 2 });
+	svExposed.handlePillDblClick(v11);
+	await new Promise((r) => setTimeout(r, 260));
+	assert.equal(emittedApplies.length, 0, 'Double-clicking editable saved view must fire 0 list apply requests');
+	// Single-click applies, second single-click deselects & emits clear
+	svExposed.handlePillClick(v11, { detail: 1 });
+	await new Promise((r) => setTimeout(r, 260));
+	assert.equal(emittedApplies.length, 1, 'Single click must apply saved view');
+	assert.equal(activeIdState.value, 11);
+	svExposed.handlePillClick(v11, { detail: 1 });
+	await new Promise((r) => setTimeout(r, 260));
+	assert.equal(activeIdState.value, null, 'Re-clicking active view must clear activeViewId');
+	assert.equal(emittedClears.length, 1, 'Re-clicking active view must emit clear');
+	svApp.unmount();
+
+	const svSrc = fs.readFileSync(path.join(repoRoot, 'web/src/components/bubusentry/SavedViewsBar.vue'), 'utf8');
+	assert.equal(svSrc.includes('sv-pill-actions'), true, 'SavedViewsBar must render visible edit/delete action buttons');
+
+	// 3. UX-02: routing/index.vue single-row actions + disabled channel danger styling
+	const routingSrc = fs.readFileSync(path.join(repoRoot, 'web/src/views/bubusentry/routing/index.vue'), 'utf8');
+	assert.equal(routingSrc.includes('isNotifyChannelActive'), true, 'routing/index.vue must check channel active status');
+	assert.equal(routingSrc.includes('channel-name-disabled'), true, 'routing/index.vue must render disabled channels with strike-through danger styling');
+	assert.equal(routingSrc.includes('flex-wrap: nowrap;'), true, 'routing/index.vue must keep toolbar single-row at desktop width');
+
+	// 4. UX-03: PipelineSimulatorResult localizes enums + truncates/copies group_key; Drawer has sample fill
+	const simResSrc = fs.readFileSync(path.join(repoRoot, 'web/src/components/bubusentry/PipelineSimulatorResult.vue'), 'utf8');
+	assert.equal(simResSrc.includes('stage1StatusMeta'), true, 'PipelineSimulatorResult must localize stage 1 status');
+	assert.equal(simResSrc.includes('formatTraceStatus'), true, 'PipelineSimulatorResult must localize enrichment trace statuses');
+	assert.equal(simResSrc.includes('noiseOutcomeLabel'), true, 'PipelineSimulatorResult must localize stage 3 noise outcome');
+	assert.equal(simResSrc.includes('copyFullValue'), true, 'PipelineSimulatorResult must support copying full group key');
+	const simDrawerSrc = fs.readFileSync(path.join(repoRoot, 'web/src/components/bubusentry/PipelineSimulatorDrawer.vue'), 'utf8');
+	assert.equal(simDrawerSrc.includes('fillSampleNormalizedEvent'), true, 'PipelineSimulatorDrawer must offer Fill Sample Event button');
+
+	// 5. UX-04: HomeConfigHealthCard nowrap + COLLAPSE_PREVIEW_LIMIT=3 + provider i18n + home clickable healthy popover
+	const healthI18nJs = esbuild.transformSync(
+		fs.readFileSync(path.join(repoRoot, 'web/src/utils/configHealthI18n.ts'), 'utf8'),
+		{ loader: 'ts', format: 'cjs' }
+	).code;
+	const healthI18nModObj = { exports: {} };
+	new Function('require', 'module', 'exports', healthI18nJs)(() => ({}), healthI18nModObj, healthI18nModObj.exports);
+	const healthI18nMod = healthI18nModObj.exports;
+	const zhHealth = loadTsObj(fs.readFileSync(path.join(repoRoot, 'web/src/i18n/pages/bubusentry/configHealth/zh-cn.ts'), 'utf8'));
+	const tZh = (key, params = {}) => {
+		const parts = key.replace(/^message\./, '').split('.');
+		let cur = zhHealth;
+		for (const p of parts) cur = cur?.[p];
+		return String(cur || key).replace(/\{(\w+)\}/g, (_, n) => String(params[n] ?? ''));
+	};
+	const identityText = healthI18nMod.formatConfigHealthIssue(tZh, {
+		id: 'id-1',
+		check: 'identity',
+		domain: 'notifications',
+		severity: 'warning',
+		code: 'identity_binding_missing',
+		resource_type: 'notification_channel',
+		resource_id: 1,
+		resource_name: '飞书值班群',
+		route_path: '/bubusentry/notifications',
+		route_query: { tab: 'prefs' },
+		details: { provider: 'feishu', provider_label: '飞书', total_target_users: 2, missing_count: 1, missing_users: ['张三'] },
+		message: '',
+	});
+	assert.equal(identityText.includes('飞书'), true, 'identity_binding_missing must display localized platform name');
+	assert.equal(identityText.includes('feishu'), false, 'identity_binding_missing must not leak raw provider code feishu');
+	const healthCardSrc = fs.readFileSync(path.join(repoRoot, 'web/src/views/bubusentry/home/HomeConfigHealthCard.vue'), 'utf8');
+	assert.equal(healthCardSrc.includes('flex-wrap: nowrap;'), true, 'HomeConfigHealthCard must keep tags aligned via nowrap');
+	const homeSrc = fs.readFileSync(path.join(repoRoot, 'web/src/views/bubusentry/home/index.vue'), 'utf8');
+	assert.equal(homeSrc.includes('home-health-pill-btn') && homeSrc.includes('<el-popover'), true, 'home/index.vue must render clickable healthy popover');
+
+	// 6. UX-05/06/07: Drawer label hint, kbd shortcut button, resolved-only batch disable, global dialog scroll & oncall channel parity
+	const detailBodySrc = fs.readFileSync(path.join(repoRoot, 'web/src/views/bubusentry/alerts/AlertDetailBody.vue'), 'utf8');
+	assert.equal(detailBodySrc.includes('entryBtnWithLabels'), true, 'AlertDetailBody must show selected label count on Create Rule button');
+	const topBarSrc = fs.readFileSync(path.join(repoRoot, 'web/src/views/bubusentry/alerts/AlertTopBar.vue'), 'utf8');
+	assert.equal(topBarSrc.includes('kbd-chip'), true, 'AlertTopBar must show kbd shortcut trigger');
+	const scopeBarSrc = fs.readFileSync(path.join(repoRoot, 'web/src/views/bubusentry/incidents/IncidentScopeBar.vue'), 'utf8');
+	assert.equal(scopeBarSrc.includes('allSelectedResolved'), true, 'IncidentScopeBar must disable batch actions when all selected incidents are resolved');
+	const themeSrc = fs.readFileSync(path.join(repoRoot, 'web/src/theme/bubusentry-modern.scss'), 'utf8');
+	assert.equal(themeSrc.includes('max-height: calc(84vh - 120px) !important;'), true, 'Global .el-dialog__body must cap height safely for 900px viewports');
+	const oncallSchedSrc = fs.readFileSync(path.join(repoRoot, 'web/src/views/bubusentry/oncall/OnCallSchedulesTab.vue'), 'utf8');
+	assert.equal(oncallSchedSrc.includes('isNotifyChannelActive') && oncallSchedSrc.includes('channel-name-disabled'), true, 'OnCallSchedulesTab must render disabled channels with strike-through danger styling');
+}
+
 await testSprint1907PolicyUiAndCardReceipts();
 await testSprint2001PipelineSimulatorDrawer();
 await testSprint2002ConfigHealthCheck();
 await testSprint2003WorkbenchSpeedPolish();
 await testSprint2004NoiseToRuleAndSilenceSplit();
+await testSprint20UxWalkthroughPolish();
 console.log('ALL FRONTEND R4 BEHAVIOR TESTS PASSED');
 console.log('ALL FRONTEND R5 BEHAVIOR TESTS PASSED');
 console.log('ALL FRONTEND R6 BEHAVIOR TESTS PASSED');
@@ -7933,3 +8143,4 @@ console.log('ALL FRONTEND SPRINT 20-01 PIPELINE SIMULATOR TESTS PASSED');
 console.log('ALL FRONTEND SPRINT 20-02 CONFIG HEALTH CHECK TESTS PASSED');
 console.log('ALL FRONTEND SPRINT 20-03 WORKBENCH SPEED POLISH TESTS PASSED');
 console.log('ALL FRONTEND SPRINT 20-04 NOISE-TO-RULE & SILENCES SPLIT TESTS PASSED');
+console.log('ALL FRONTEND SPRINT 20 UX WALKTHROUGH POLISH TESTS PASSED');
